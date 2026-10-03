@@ -1,69 +1,472 @@
-# POS Menu Audit Tool
+# 🍽️ POS Menu Audit Tool
 
-A modular, local web application designed to run seamlessly on Windows 11. It transforms complex, convoluted POS menu exports into an intuitive, auto-wrapping visual tree structure for easy review by ISO agents.
+> A free, local, modular tool that transforms messy POS Excel exports into a clean, auditable, visual menu tree — built for ISO (Independent Sales Organization) setup agents who need to review, validate, and present restaurant menu data clearly and quickly.
 
-## Features
-- **100% Free & Local:** Built entirely with open-source technologies (Python, Flask, native HTML/CSS/JS).
-- **Zero Truncation Tree:** The tree nodes utilize structural wrapping CSS rules ensuring Korean and long English labels never clip.
-- **Modular Pipeline:** Decoupled parsers transform system-specific exports (KwickPOS, Clover, Toast) into a unified internal JSON structure.
-- **Dynamic Inspection:** Dual-pane layout instantly populates the right panel with comprehensive metadata upon selecting a node.
-- **Audit Flags:** Automated validation rules detect missing printer routing, price anomalies, and incomplete modifier groups.
+---
 
-## 3-Stage Processing Pipeline
+## 📋 Table of Contents
+
+- [Purpose](#-purpose)
+- [Who Is This For](#-who-is-this-for)
+- [Supported POS Systems](#-supported-pos-systems)
+- [Features](#-features)
+- [How It Works](#-how-it-works)
+- [Project Structure](#-project-structure)
+- [Prerequisites](#-prerequisites)
+- [Installation](#-installation)
+- [How to Use](#-how-to-use)
+- [Understanding the Output](#-understanding-the-output)
+- [Audit Flags Explained](#-audit-flags-explained)
+- [Unified Node Schema](#-unified-node-schema)
+- [Development Roadmap](#-development-roadmap)
+- [Contributing](#-contributing)
+
+---
+
+## 🎯 Purpose
+
+When an ISO agent onboards a new restaurant merchant, they typically receive a raw Excel menu export from the restaurant's existing POS (Point of Sale) system. These exports differ dramatically between POS vendors — column names change, sheets are structured differently, some use row-spanning, some embed HTML entities in text, and Korean/English bilingual menus add another layer of complexity.
+
+**This tool solves that problem by:**
+
+1. **Parsing** POS-specific Excel exports (Clover, KwickPOS, and future systems) into a clean, standardized Python dictionary.
+2. **Converting** that dictionary into a unified JSON tree structure organized as: `Category → Item → Modifier Group → Modifier`.
+3. **Auditing** every node against a set of business rules to catch common setup errors automatically (missing printer routing, price anomalies, incomplete modifier groups).
+4. **Visualizing** the result as an interactive dual-pane web interface where agents can browse the full menu hierarchy and inspect each item's details at a glance.
+
+The result is a tool that replaces hours of manual spreadsheet review with a fast, automated, browser-based menu audit.
+
+---
+
+## 👤 Who Is This For
+
+| Role | Use Case |
+| :--- | :--- |
+| **ISO Setup Agents** | Reviewing merchant menu exports before programming a new POS terminal. |
+| **POS Technicians** | Validating that modifier groups, printer routing, and pricing are correctly configured. |
+| **Restaurant Managers** | Spot-checking that all items, categories, and modifiers exported from their system are accurate. |
+
+---
+
+## 🖥️ Supported POS Systems
+
+| System | Status | Notes |
+| :--- | :--- | :--- |
+| **Clover** | ✅ Implemented | Multi-sheet workbook; handles row-spanning modifier groups |
+| **KwickPOS** | ✅ Implemented | Multi-sheet workbook; handles bilingual Korean/English names and HTML-encoded text |
+| **Toast** | 🔜 Planned | Phase 5 |
+
+---
+
+## ✨ Features
+
+- **100% Free & Local** — No cloud services, no subscriptions. Runs entirely on your Windows machine using Python and a browser.
+- **Multi-POS Support** — Each POS system has its own dedicated parser. Adding a new POS system only requires writing a new parser class; nothing else changes.
+- **Bilingual Support** — Korean and English text is preserved exactly as exported. The visualizer uses `Noto Sans KR` / `Malgun Gothic` to ensure Korean characters render correctly and never get clipped or truncated.
+- **Zero-Truncation Tree** — Every node label wraps naturally. No text is ever cut off regardless of how long the name is.
+- **Automated Audit Engine** — After parsing, the system automatically checks every item for common setup errors and attaches error flags directly to the affected nodes.
+- **Decoupled Pipeline** — Each stage (parsing → converting → visualizing) is independently testable. The converter always writes a JSON file to `exports/` so you can inspect the raw output before loading the UI.
+- **Dual-Pane Viewer** — Left pane shows the collapsible menu tree. Clicking any node instantly populates the right pane with full metadata (price, printer routing, modifiers, audit flags).
+
+---
+
+## ⚙️ How It Works
+
+The tool runs as a 3-stage pipeline. Each stage is a separate, independently testable Python module.
 
 ```
-[Raw Excel Export]  ➔  [Stage 1: POS Dict Extractor]  ➔  [Stage 2: Tree Converter + Audit]  ➔  [Stage 3: Visualizer]
-(Clover / KwickPOS)    (parser/clover_parser.py, etc.)    (core/tree_converter.py +              (Flask web app)
-                                                            core/audit_engine.py)
+┌─────────────────────┐     ┌──────────────────────────┐     ┌──────────────────────────┐     ┌──────────────────┐
+│  Raw Excel Export   │ ──▶ │  Stage 1: POS Parser     │ ──▶ │  Stage 2: Tree Converter │ ──▶ │  Stage 3: Web UI │
+│                     │     │                          │     │  + Audit Engine          │     │                  │
+│  Clover_POS.xlsx    │     │  parsers/clover_parser   │     │  core/tree_converter.py  │     │  app/app.py      │
+│  Kwick_POS.xlsx     │     │  parsers/kwick_parser    │     │  core/audit_engine.py    │     │  (Flask server)  │
+└─────────────────────┘     └──────────────────────────┘     └──────────────────────────┘     └──────────────────┘
+                                       │                                   │
+                              Intermediate Dict               exports/<system>_tree.json
+                              (Python dict in memory)         (written to disk before UI reads it)
 ```
 
-Each stage is independently testable. The converter writes a JSON file to `exports/` before the visualizer reads it, so the parsing and display steps are fully decoupled.
+### Stage 1 — POS Parser
+Each POS system has a dedicated parser class (e.g., `CloverParser`, `KwickPOSParser`) that reads the multi-sheet Excel workbook and outputs a standardized Python dictionary. Parsers handle all the system-specific quirks:
 
-## Quick Start
-1. Place your exported POS file into the `imports/` directory.
-2. Run the Flask web app:
-   ```bash
-   .venv/Scripts/python app/app.py
-   ```
-3. Open your browser and navigate to `http://localhost:5000` to review the layout.
+- **Clover:** Items with multiple modifier groups span multiple rows. The parser uses forward-fill (`ffill()`) to propagate the item identity (ID, name, price) down to every continuation row before grouping.
+- **KwickPOS:** Text fields contain HTML-encoded characters (`&amp;amp;` → `&`). The parser applies `html.unescape()` iteratively until the string is fully decoded. Bilingual names like `세트 Set` are preserved as-is.
 
-> **Tkinter Quick-Viewer:** `tree_viewer.py` and `main.py` are retained as a lightweight desktop smoke-test tool during Phase 1 development. The Flask web app is the primary target for Phase 2+.
+### Stage 2 — Tree Converter & Audit Engine
+The `tree_converter.py` module takes the standardized dictionary from any parser and builds the unified JSON tree (`Category → Item → Modifier Group → Modifier`). It uses the `build_node()` factory from `core/schema.py` for every node to guarantee consistent structure.
 
-## Recommended Directory Structure
+After the tree is built, `audit_engine.py` walks every node and applies the business rules (see [Audit Flags](#-audit-flags-explained)). Flags are appended to each node's `details.errors` list.
+
+The final tree is saved to `exports/<system>_tree.json`.
+
+### Stage 3 — Web Visualizer (Coming in Phase 3)
+A local Flask web application reads the JSON from `exports/` and renders the dual-pane UI. The left pane is a collapsible tree built with native HTML `<details>` / `<summary>` elements (no JavaScript framework required). Clicking any node populates the right inspection panel with all metadata and highlights any audit flags in red.
+
+---
+
+## 📁 Project Structure
 
 ```
 MenuVisualizer/
-├── parsers/
-│   ├── base_parser.py          # BasePOSParser abstract base class (contract for all parsers)
-│   ├── clover_parser.py        # Clover multi-sheet extractor (handles row-spanning / forward-fill)
-│   └── kwick_parser.py         # KwickPOS extractor (handles bilingual text + HTML entity cleanup)
-├── core/
-│   ├── tree_converter.py       # Converts any POS intermediate dict → unified JSON tree
-│   ├── audit_engine.py         # Applies audit rules (price anomaly, missing printer, etc.)
-│   └── schema.py               # Single authoritative definition of the unified JSON schema
-├── app/                        # Flask web application (Phase 2)
-│   ├── app.py                  # Flask routes
-│   ├── templates/index.html    # Dual-pane tree UI
+│
+├── parsers/                        # Stage 1: POS-specific Excel parsers
+│   ├── __init__.py
+│   ├── base_parser.py              # Abstract base class — contract all parsers must follow
+│   ├── clover_parser.py            # Clover POS parser (row-spanning + multi-sheet)
+│   └── kwick_parser.py             # KwickPOS parser (bilingual + HTML entity cleanup)
+│
+├── core/                           # Stage 2: Tree conversion and audit logic
+│   ├── __init__.py
+│   ├── schema.py                   # NodeType enum, build_node() factory, schema contract
+│   ├── tree_converter.py           # Converts intermediate dict → unified JSON tree (Phase 2)
+│   └── audit_engine.py             # Audit rules engine — runs after tree is built (Phase 2)
+│
+├── app/                            # Stage 3: Flask web visualizer (Phase 3)
+│   ├── app.py                      # Flask routes
+│   ├── templates/
+│   │   └── index.html              # Dual-pane tree UI
 │   └── static/
-│       ├── css/styles.css      # CSS Variables for global font/color control
-│       └── js/tree.js          # <details>/<summary> collapsible tree logic
-├── exports/                    # Converted JSON tree outputs (auto-generated, gitignored)
-├── imports/                    # Raw Excel exports go here
-├── tree_viewer.py              # (Legacy) Tkinter quick-viewer — keep for smoke testing only
-├── main.py                     # Tkinter entry point
-├── excel_parsers.py            # (Legacy) Flat parsers — superseded by parsers/ module
-└── requirements.txt
+│       ├── css/styles.css          # CSS Variables, Korean font safety, layout
+│       └── js/tree.js              # Node click handler → right pane inspector
+│
+├── exports/                        # Auto-generated JSON trees (git-ignored)
+├── imports/                        # Place your Excel exports here (git-ignored)
+│
+├── tree_viewer.py                  # Legacy Tkinter viewer (smoke-test only, not extended)
+├── main.py                         # Legacy Tkinter entry point
+├── excel_parsers.py                # Legacy flat parsers (superseded by parsers/ module)
+│
+├── .gitignore
+├── requirements.txt
+├── README.md
+├── AGENDA.md                       # Detailed development phase checklist
+├── AGENT.md                        # AI agent workflow blueprint and audit rule spec
+└── TODO.md                         # Per-module task list
 ```
 
-## Unified Node Schema
-Every node in the output tree (category, item, modifier group, modifier) shares this structure.
-The full definition lives in `core/schema.py` as the single source of truth.
+---
+
+## 🔧 Prerequisites
+
+Before you begin, make sure the following are installed on your Windows 11 machine:
+
+### 1. Python 3.11 or later
+Download from [python.org](https://www.python.org/downloads/). During installation, **check the box that says "Add Python to PATH"**.
+
+To verify your installation, open PowerShell and run:
+```powershell
+python --version
+```
+Expected output example: `Python 3.14.7`
+
+### 2. Git (optional, for cloning)
+Download from [git-scm.com](https://git-scm.com/). Required only if you are cloning the repository instead of downloading the ZIP.
+
+### 3. A web browser
+Any modern browser (Chrome, Edge, Firefox) works. The visualizer opens at `http://localhost:5000`.
+
+### 4. Your POS Excel Export file
+You need the Excel (`.xlsx`) export from the merchant's POS system. Place it in the `imports/` folder.
+
+| POS System | How to Export |
+| :--- | :--- |
+| **Clover** | Dashboard → Inventory → Export → Download Excel |
+| **KwickPOS** | Back Office → Menu → Export Template → Download |
+
+---
+
+## 🚀 Installation
+
+Follow these steps exactly. All commands are run in **PowerShell** from the project folder.
+
+### Step 1 — Clone or Download the Repository
+
+**Option A: Clone with Git**
+```powershell
+git clone https://github.com/cnb-ilee/MenuVisualizer.git
+cd MenuVisualizer
+```
+
+**Option B: Download ZIP**
+1. Click the green **Code** button on GitHub → **Download ZIP**
+2. Extract the ZIP to a folder of your choice
+3. Open PowerShell and navigate to that folder:
+   ```powershell
+   cd C:\path\to\MenuVisualizer
+   ```
+
+### Step 2 — Create a Virtual Environment
+
+A virtual environment keeps the project's Python packages isolated from the rest of your system. This is important — do not skip this step.
+
+```powershell
+python -m venv .venv
+```
+
+This creates a `.venv` folder inside the project directory.
+
+### Step 3 — Activate the Virtual Environment
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Your prompt should change to show `(.venv)` at the beginning, confirming the environment is active:
+```
+(.venv) PS C:\...\MenuVisualizer>
+```
+
+> **Troubleshooting:** If you see an error about execution policy, run this first:
+> ```powershell
+> Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+> ```
+> Then try activating again.
+
+### Step 4 — Install Dependencies
+
+```powershell
+pip install -r requirements.txt
+```
+
+This installs all required packages: `pandas`, `openpyxl`, `numpy`, and their dependencies. It may take a minute to download.
+
+To verify everything installed correctly:
+```powershell
+pip list
+```
+You should see `pandas` and `openpyxl` in the list.
+
+### Step 5 — Create the Required Directories
+
+The `imports/` and `exports/` folders are excluded from the repository (they may contain business data). Create them manually:
+
+```powershell
+mkdir imports
+mkdir exports
+```
+
+---
+
+## 📖 How to Use
+
+### Running the Parsers (Phase 1 — Available Now)
+
+The parsers can be run directly from Python to extract and inspect menu data from any supported POS Excel file.
+
+#### Parsing a Clover Export
+
+```python
+# Make sure your virtual environment is active first
+from parsers.clover_parser import CloverParser
+
+parser = CloverParser()
+result = parser.parse("imports/Clover_POS_Export.xlsx")
+
+print(f"System: {result['system']}")
+print(f"Categories: {len(result['categories'])}")
+print(f"Items: {len(result['items'])}")
+print(f"Modifier Groups: {len(result['modifier_groups'])}")
+
+# Inspect the first item
+first_item = result['items'][0]
+print(first_item)
+```
+
+#### Parsing a KwickPOS Export
+
+```python
+from parsers.kwick_parser import KwickPOSParser
+
+parser = KwickPOSParser()
+result = parser.parse("imports/Kwick_POS_Export.xlsx")
+
+print(f"System: {result['system']}")
+print(f"Categories: {len(result['categories'])}")
+print(f"Items: {len(result['items'])}")
+
+# Inspect modifier groups
+for group in result['modifier_groups']:
+    print(f"  Group: {group['name']} — {len(group['modifiers'])} modifiers")
+```
+
+#### Running from the Command Line
+
+You can also run a quick parse and print summary from PowerShell:
+
+```powershell
+.\.venv\Scripts\python -c "
+import sys, warnings
+sys.path.insert(0, '.')
+warnings.filterwarnings('ignore')
+from parsers.clover_parser import CloverParser
+d = CloverParser().parse('imports/Clover_POS_Export.xlsx')
+print(f'Clover: {len(d[\"items\"])} items across {len(d[\"categories\"])} categories')
+"
+```
+
+### Running the Full Pipeline (Phase 2 — Coming Soon)
+
+Once Phase 2 is implemented, you will run the full pipeline like this:
+
+```python
+from parsers.clover_parser import CloverParser
+from core.tree_converter import convert_to_tree
+from core.audit_engine import run_audit
+
+# Step 1: Parse the Excel
+pos_dict = CloverParser().parse("imports/Clover_POS_Export.xlsx")
+
+# Step 2: Convert to unified tree + run audit
+tree = convert_to_tree(pos_dict)
+tree = run_audit(tree)
+
+# The tree is also written to exports/Clover_tree.json automatically
+```
+
+### Launching the Web Visualizer (Phase 3 — Coming Soon)
+
+```powershell
+.\.venv\Scripts\python app/app.py
+```
+
+Then open your browser and go to: **http://localhost:5000**
+
+---
+
+## 📊 Understanding the Output
+
+### Intermediate Dictionary (Stage 1 Output)
+
+After parsing, the result is a Python dictionary with this structure:
+
+```json
+{
+  "system": "KwickPOS",
+  "categories": [
+    { "id": "1", "name": "세트 Set", "alt_name": null }
+  ],
+  "modifier_groups": [
+    {
+      "id": "1",
+      "name": "5 Gimbap Roll Set",
+      "modifiers": [
+        { "name": "크레미와사마요 김밥 Crab Wasabi Mayo Gimbap", "alt_name": "크레미와사마요 김밥", "price": 18.20 },
+        { "name": "계란 (지단 듬뿍) 김밥 Egg Gimbap", "alt_name": "계란 (지단 듬뿍) 김밥", "price": 19.24 }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "5",
+      "category": "세트 Set",
+      "name": "5줄 세트 (5 Rolls Set)",
+      "alt_name": "5줄 세트",
+      "base_price": 0.0,
+      "printers": [],
+      "modifier_groups": ["5 Gimbap Roll Set"]
+    }
+  ]
+}
+```
+
+### Unified JSON Tree (Stage 2 Output)
+
+After conversion, the tree is a fully nested structure written to `exports/<system>_tree.json`:
+
+```json
+{
+  "id": "root",
+  "name": "Menu Tree",
+  "type": "root",
+  "children": [
+    {
+      "id": "cat_1",
+      "name": "세트 Set",
+      "type": "category",
+      "children": [
+        {
+          "id": "item_5",
+          "name": "5줄 세트 (5 Rolls Set)",
+          "alt_name": "5줄 세트",
+          "type": "item",
+          "details": {
+            "base_price": 0.0,
+            "printers": [],
+            "errors": ["MISSING_PRINTER_ROUTING"]
+          },
+          "children": [
+            {
+              "id": "modgrp_5_gimbap",
+              "name": "5 Gimbap Roll Set",
+              "type": "modifier_group",
+              "children": [
+                {
+                  "id": "mod_crab_wasabi",
+                  "name": "크레미와사마요 김밥 Crab Wasabi Mayo Gimbap",
+                  "type": "modifier",
+                  "details": { "price": 18.20 }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+## 🚩 Audit Flags Explained
+
+The audit engine (Phase 2) automatically checks every item and appends flags to `details.errors` when it finds a problem. These flags appear as red indicators in the visualizer.
+
+| Flag | Meaning | How to Fix |
+| :--- | :--- | :--- |
+| `MISSING_PRINTER_ROUTING` | The item has no printer/KDS label assigned. Orders for this item will not route to the kitchen. | Assign a printer label (e.g., `KDS`, `BAR`, `KITCHEN`) in the POS back office. |
+| `POTENTIAL_PRICE_ANOMALY` | This item's price is more than 2.5× the average price of its parent category. Likely a data entry error. | Verify the price against the physical menu. |
+| `POSSIBLE_MISSING_MODIFIERS` | The item name contains words like "Combo", "Set", "Choice", or "Size" but has zero modifier groups attached. The item probably requires choices that were not configured. | Add the appropriate modifier group in the POS back office. |
+
+---
+
+## 🗂️ Unified Node Schema
+
+Every node in the output tree — whether a category, item, modifier group, or individual modifier — shares this standard structure. The full authoritative definition lives in [`core/schema.py`](core/schema.py).
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `id` | String | Unique identifier |
-| `name` | String | Display string — supports multi-line wrapped Korean/English |
-| `alt_name` | String \| null | Secondary language name (bilingual support) |
-| `type` | String | `category` \| `item` \| `modifier_group` \| `modifier` |
-| `details` | Object | Price, printer labels, flags, and audit errors |
-| `children` | Array | Nested child nodes |
+| `id` | `string` | Unique identifier for this node |
+| `name` | `string` | Primary display label — supports full Korean/English mixed text |
+| `alt_name` | `string \| null` | Secondary language label (e.g. Korean-only portion for KwickPOS items) |
+| `type` | `string` | One of: `category`, `item`, `modifier_group`, `modifier` |
+| `details` | `object` | Node-specific metadata: price, cost, SKU, printer labels, audit error flags |
+| `children` | `array` | Ordered list of child nodes (empty array `[]` for leaf nodes) |
+
+---
+
+## 🗺️ Development Roadmap
+
+| Phase | Status | Description |
+| :--- | :--- | :--- |
+| **Phase 1** | ✅ Complete | Schema, base parser class, CloverParser, KwickPOSParser |
+| **Phase 2** | 🔄 Next | Tree Converter (`core/tree_converter.py`) + Audit Engine (`core/audit_engine.py`) |
+| **Phase 3** | 🔜 Planned | Flask web visualizer — dual-pane collapsible tree UI with inspection panel |
+| **Phase 4** | 🔜 Planned | Financial projection hooks (cash discount, online, delivery pricing) |
+| **Phase 5** | 🔜 Planned | Toast POS parser, batch processing mode, performance optimization |
+
+---
+
+## 🤝 Contributing
+
+This project follows a modular, contract-based architecture. To add a new POS system:
+
+1. Create a new parser file: `parsers/<systemname>_parser.py`
+2. Extend `BasePOSParser` from `parsers/base_parser.py`
+3. Implement the `parse(file_path) -> dict` method
+4. Return a dictionary that matches the intermediate contract documented in `core/schema.py`
+5. **Do not** add audit logic inside the parser — that belongs exclusively in `core/audit_engine.py`
+
+---
+
+*Built for ISO agents. Runs locally. Costs nothing.*
