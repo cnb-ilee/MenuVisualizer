@@ -3,28 +3,49 @@ parsers/kwick_parser.py
 =======================
 KwickPOS Excel export parser with dynamic sheet & column auto-detection.
 
-KwickPOS exports are multi-sheet workbooks containing:
-  - Category        : Category list with bilingual names and menu assignment.
-  - Items           : Items with category, price, and modifier group references.
-  - Global Modifiers: Modifier groups with their individual modifier options.
+KWICKPOS EXPORT CHARACTERISTICS:
+--------------------------------
+KwickPOS exports are multi-sheet Excel workbooks (`.xlsx`) containing:
+  1. 'Category':
+     List of categories with Korean and English bilingual names and menu assignments.
+  2. 'Items':
+     List of items with category name, base price, cost, quantity, and modifier group link.
+     Unlike Clover, KwickPOS does NOT use row-spanning in the Items sheet. Each row is
+     a standalone item record.
+  3. 'Global Modifiers':
+     Contains modifier choices linked to their parent group name. Each row is a modifier option.
+     Important note on pricing: the 'Price' column represents the full item price when chosen
+     as an option in a combo set, NOT an additional surcharge delta.
 
-Features:
-  - Introspects actual workbook sheet names and column names using ColumnDetector.
-  - Persists resolved mappings to configs/kwick_column_map.json for review,
-    manual overrides, and fast subsequent runs.
-  - Passes unmatched columns through into details.extra_fields to prevent data loss.
-  - Handles HTML entity unescaping (iterative) and bilingual Korean/English names.
+PARSING & CLEANING CHALLENGES:
+------------------------------
+1. Multi-Pass HTML Unescaping:
+   Text fields often contain multiply-encoded HTML entities (e.g. `&amp;amp;` which decodes
+   to `&amp;` on pass 1, then to `&` on pass 2). `clean_kwick_text()` applies `html.unescape()`
+   in an iterative loop until the string stabilizes.
+2. Bilingual Name Preservation:
+   KwickPOS embeds both Korean and English in the primary name (e.g. '세트 Set').
+   We keep the complete combined string in `name`, and place the Korean-only portion
+   from the 'Item Alt Name' column into `alt_name`.
+3. Dynamic Detection:
+   Uses `ColumnDetector` to introspect sheets and headers, caching the result in
+   `configs/kwickpos_column_map.json`.
 """
 
 from __future__ import annotations
 
 import html
 import pandas as pd
+from typing import Any
 from parsers.base_parser import BasePOSParser
 
 
 class KwickPOSParser(BasePOSParser):
-    """Parser for KwickPOS Excel exports with dynamic column detection."""
+    """
+    Parser for KwickPOS Excel workbooks.
+
+    Inherits from `BasePOSParser` and implements the `parse()` contract.
+    """
 
     # ------------------------------------------------------------------
     # Semantic specifications for sheets and columns
@@ -168,9 +189,31 @@ class KwickPOSParser(BasePOSParser):
         },
     }
 
-    def parse(self, file_path: str, force_detect: bool = False) -> dict:
+    def parse(self, file_path: str, force_detect: bool = False) -> dict[str, Any]:
         """
         Parse a KwickPOS Excel export into the intermediate dictionary format.
+
+        Workflow:
+        ---------
+        1. Open Excel workbook and inspect available sheet names.
+        2. Resolve Category, Items, and Global Modifiers sheets dynamically.
+        3. Load DataFrames for each sheet.
+        4. Detect columns dynamically using keyword scoring.
+        5. Save resolved mapping to `configs/kwickpos_column_map.json`.
+        6. Clean all text through iterative HTML unescaping (`clean_kwick_text`).
+        7. Extract categories, modifier groups, and items into the contract format.
+
+        Parameters
+        ----------
+        file_path : str
+            Path to the KwickPOS export `.xlsx` file.
+        force_detect : bool, optional
+            Whether to bypass cached config and re-detect columns (default False).
+
+        Returns
+        -------
+        dict[str, Any]
+            Intermediate dictionary conforming to `core/schema.py` contract.
         """
         try:
             excel_file = pd.ExcelFile(file_path)
@@ -178,9 +221,9 @@ class KwickPOSParser(BasePOSParser):
         except Exception as exc:
             raise ValueError(f"KwickPOS: failed to read Excel workbook — {exc}") from exc
 
-        # Resolve sheets (from config or detector)
+        # Check for saved configuration or run dynamic sheet detection
         config = None if force_detect else self.load_config("KwickPOS")
-        resolved_sheets = {}
+        resolved_sheets: dict[str, str | None] = {}
 
         if config and "sheets" in config:
             if all(s in available_sheets for s in config["sheets"].values() if s):
@@ -201,12 +244,12 @@ class KwickPOSParser(BasePOSParser):
         except Exception as exc:
             raise ValueError(f"KwickPOS: failed to read sheets ({cats_sheet}, {items_sheet}, {mods_sheet}) — {exc}") from exc
 
-        # Resolve columns for each sheet
+        # Dynamically resolve columns for each sheet
         cats_cols, cats_extra, cats_warn = self.detect_columns(cats_df.columns.tolist(), self.CATEGORIES_COL_SPECS)
         items_cols, items_extra, items_warn = self.detect_columns(items_df.columns.tolist(), self.ITEMS_COL_SPECS)
         mods_cols, mods_extra, mods_warn = self.detect_columns(mods_df.columns.tolist(), self.MODIFIERS_COL_SPECS)
 
-        # Save configuration
+        # Cache resolved mapping to configs/kwickpos_column_map.json
         self.save_config("KwickPOS", {
             "sheets": resolved_sheets,
             "columns": {
@@ -222,6 +265,7 @@ class KwickPOSParser(BasePOSParser):
             "warnings": cats_warn + items_warn + mods_warn,
         })
 
+        # Process each sheet into standardized structures
         categories = self._parse_categories(cats_df, cats_cols)
         modifier_groups = self._parse_modifier_groups(mods_df, mods_cols)
         items = self._parse_items(items_df, items_cols, items_extra)
@@ -234,16 +278,31 @@ class KwickPOSParser(BasePOSParser):
         }
 
     # ------------------------------------------------------------------
-    # String cleaning utility
+    # Text Normalization & Multi-Pass HTML Unescape
     # ------------------------------------------------------------------
 
     @staticmethod
-    def clean_kwick_text(value) -> str:
+    def clean_kwick_text(value: Any) -> str:
         """
-        Clean a raw KwickPOS string field:
-          1. Strip whitespace/newlines.
-          2. Run html.unescape() repeatedly until stable.
-          3. Strip again.
+        Thoroughly clean and normalize a raw KwickPOS string field.
+
+        Cleaning Procedure:
+        -------------------
+        1. Convert value to string and strip surrounding whitespaces and newlines.
+        2. Execute `html.unescape()` in a loop (up to 5 passes) until the string
+           stops changing. This handles nested entities like `&amp;amp;` -> `&`.
+        3. Strip whitespace again after decoding.
+        4. Return empty string `""` for nulls, None, or NaNs.
+
+        Parameters
+        ----------
+        value : Any
+            Raw cell value from pandas.
+
+        Returns
+        -------
+        str
+            Sanitized, decoded string.
         """
         import math
         if value is None:
@@ -253,6 +312,7 @@ class KwickPOSParser(BasePOSParser):
 
         text = str(value).strip().strip("\n").strip("\r")
 
+        # Iteratively unescape until no more HTML entities exist
         for _ in range(5):
             decoded = html.unescape(text)
             if decoded == text:
@@ -262,16 +322,21 @@ class KwickPOSParser(BasePOSParser):
         return text.strip()
 
     # ------------------------------------------------------------------
-    # Parsers with dynamic mapping
+    # Sheet Parsers
     # ------------------------------------------------------------------
 
-    def _parse_categories(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict]:
+    def _parse_categories(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict[str, Any]]:
+        """
+        Extract categories from the Category sheet.
+
+        Columns: KwickPOS-ID | Category Name | Category Alt Name | Menu Name | Menu Alt Name
+        """
         id_col = col_map.get("id") or "KwickPOS-ID"
         name_col = col_map.get("name") or "Category Name"
         alt_col = col_map.get("alt_name")
         menu_col = col_map.get("menu_name")
 
-        categories: list[dict] = []
+        categories: list[dict[str, Any]] = []
         for _, row in df.iterrows():
             cat_name = self.clean_kwick_text(row.get(name_col))
             if not cat_name:
@@ -290,7 +355,13 @@ class KwickPOSParser(BasePOSParser):
 
         return categories
 
-    def _parse_modifier_groups(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict]:
+    def _parse_modifier_groups(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict[str, Any]]:
+        """
+        Extract modifier groups and their modifier choices from Global Modifiers sheet.
+
+        In KwickPOS, rows are NOT row-spanned. Each row is a modifier option linked
+        to the Group ID / Group Name on that same row.
+        """
         gid_col = col_map.get("group_id") or "Group ID"
         gname_col = col_map.get("group_name") or "Group Name"
         galt_col = col_map.get("group_alt_name")
@@ -301,7 +372,7 @@ class KwickPOSParser(BasePOSParser):
         price_col = col_map.get("price")
         qty_col = col_map.get("quantity")
 
-        groups: dict[str, dict] = {}
+        groups: dict[str, dict[str, Any]] = {}
 
         for _, row in df.iterrows():
             group_name = self.clean_kwick_text(row.get(gname_col))
@@ -317,7 +388,7 @@ class KwickPOSParser(BasePOSParser):
                     "id": self.safe_str(row.get(gid_col)),
                     "name": group_name,
                     "alt_name": group_alt or None,
-                    "auto_popup": False,
+                    "auto_popup": False,  # KwickPOS does not export auto-popup flag
                     "min_select": min_sel,
                     "max_select": max_sel if (max_sel and max_sel > 0) else None,
                     "modifiers": [],
@@ -341,7 +412,13 @@ class KwickPOSParser(BasePOSParser):
         df: pd.DataFrame,
         col_map: dict[str, str | None],
         extra_cols: list[str],
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
+        """
+        Extract items from the Items sheet.
+
+        Each row represents a distinct menu item.
+        The Modifier Groups column contains the name of the modifier group linked to this item.
+        """
         id_col = col_map.get("id") or "KwickPOS-ID"
         cat_col = col_map.get("category") or "Category Name"
         name_col = col_map.get("name") or "Item Name"
@@ -353,7 +430,7 @@ class KwickPOSParser(BasePOSParser):
         disc_col = col_map.get("discountable")
         mg_col = col_map.get("modifier_groups")
 
-        items: list[dict] = []
+        items: list[dict[str, Any]] = []
 
         for _, row in df.iterrows():
             item_name = self.clean_kwick_text(row.get(name_col))
@@ -364,14 +441,14 @@ class KwickPOSParser(BasePOSParser):
             mg_raw = self.clean_kwick_text(row.get(mg_col)) if mg_col else ""
             modifier_groups = [mg_raw] if mg_raw else []
 
-            # Extra fields from unmatched columns
-            extra_fields = {}
+            # Capture extra unmapped columns into extra_fields
+            extra_fields: dict[str, Any] = {}
             for col in extra_cols:
                 val = row.get(col)
                 if pd.notna(val):
                     extra_fields[col] = val
 
-            item_dict = {
+            item_dict: dict[str, Any] = {
                 "id": self.safe_str(item_id) if pd.notna(item_id) else item_name,
                 "category": self.clean_kwick_text(row.get(cat_col)) or "Uncategorized",
                 "name": item_name,
@@ -379,7 +456,7 @@ class KwickPOSParser(BasePOSParser):
                 "base_price": self.safe_float(row.get(price_col)) if price_col else 0.0,
                 "cost": self.safe_float(row.get(cost_col)) if cost_col else 0.0,
                 "sku": self.clean_kwick_text(row.get(sku_col)) if sku_col else "",
-                "printers": [],
+                "printers": [],  # KwickPOS does not export kitchen routing in this template
                 "hidden": False,
                 "taxable": self.safe_bool(row.get(tax_col), default=True) if tax_col else True,
                 "discountable": self.safe_bool(row.get(disc_col), default=True) if disc_col else True,
@@ -393,7 +470,8 @@ class KwickPOSParser(BasePOSParser):
         return items
 
     @staticmethod
-    def _to_int_or_none(value) -> int | None:
+    def _to_int_or_none(value: Any) -> int | None:
+        """Parse numerical strings/floats safely into non-negative integers."""
         try:
             v = int(float(value))
             return v if v >= 0 else None

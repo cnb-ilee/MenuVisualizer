@@ -3,27 +3,45 @@ parsers/clover_parser.py
 ========================
 Clover POS Excel export parser with dynamic sheet & column auto-detection.
 
-Clover exports are multi-sheet workbooks containing:
-  - Items         : One row per item, with continuation rows for multiple modifier groups.
-  - Modifier Groups: Modifier options grouped by modifier group.
-  - Categories    : Maps categories to item order.
+CLOVER EXPORT CHARACTERISTICS:
+------------------------------
+Clover exports are multi-sheet Excel workbooks (`.xlsx`) structured as follows:
+  1. 'Items':
+     One row per menu item. However, when an item has multiple modifier groups,
+     Clover uses merged cells in Excel. In pandas, this reads as continuation rows
+     where only the 'Modifier Groups' column is populated; 'Clover ID', 'Name',
+     'Price', etc. are NaN. We resolve this by forward-filling (`ffill()`) the
+     item identity down through all continuation rows.
+  2. 'Modifier Groups':
+     Lists modifier groups and their individual modifier options. Group headers
+     occupy the first row, and subsequent modifier choices occupy continuation rows.
+     Forward-fill is similarly used here to associate modifiers with their group.
+  3. 'Categories':
+     Maps category IDs and category names to item sort orders.
 
-Features:
-  - Introspects actual workbook sheet names and column names using ColumnDetector.
-  - Persists resolved mappings to configs/clover_column_map.json for review,
-    manual overrides, and fast subsequent runs.
-  - Passes unmatched columns through into details.extra_fields to prevent data loss.
-  - Handles row-spanning (ffill) across continuation rows.
+FUTURE-PROOFING FEATURES:
+-------------------------
+- Dynamic Introspection: Uses `ColumnDetector` to inspect real sheet names and
+  column headers using keyword scoring instead of hardcoding exact string literals.
+- Config Caching: Saves resolved mappings to `configs/clover_column_map.json`
+  for fast subsequent loads and manual inspection.
+- Zero Data Loss: Any unknown or newly added Clover columns (e.g. 'Tax Rates',
+  'Variant Attribute', 'Price Type') are stored in `details.extra_fields`.
 """
 
 from __future__ import annotations
 
 import pandas as pd
+from typing import Any
 from parsers.base_parser import BasePOSParser
 
 
 class CloverParser(BasePOSParser):
-    """Parser for Clover POS Excel exports with dynamic column detection."""
+    """
+    Parser for Clover POS Excel workbooks.
+
+    Inherits from `BasePOSParser` and implements the `parse()` contract.
+    """
 
     # ------------------------------------------------------------------
     # Semantic specifications for sheets and columns
@@ -140,9 +158,31 @@ class CloverParser(BasePOSParser):
         },
     }
 
-    def parse(self, file_path: str, force_detect: bool = False) -> dict:
+    def parse(self, file_path: str, force_detect: bool = False) -> dict[str, Any]:
         """
         Parse a Clover Excel export into the intermediate dictionary format.
+
+        Workflow:
+        ---------
+        1. Open Excel workbook and read sheet names.
+        2. Resolve sheet names dynamically or load from cached config.
+        3. Load DataFrames for Items, Modifier Groups, and Categories sheets.
+        4. Detect columns dynamically for each sheet.
+        5. Save resolved mapping to `configs/clover_column_map.json`.
+        6. Extract and forward-fill data across row-spanning boundaries.
+        7. Group modifier groups by item and return standardized dictionary.
+
+        Parameters
+        ----------
+        file_path : str
+            Path to the Clover export `.xlsx` file.
+        force_detect : bool, optional
+            Whether to bypass cached config and re-detect columns (default False).
+
+        Returns
+        -------
+        dict[str, Any]
+            Intermediate dictionary conforming to `core/schema.py` contract.
         """
         try:
             excel_file = pd.ExcelFile(file_path)
@@ -150,12 +190,12 @@ class CloverParser(BasePOSParser):
         except Exception as exc:
             raise ValueError(f"Clover: failed to read Excel workbook — {exc}") from exc
 
-        # Resolve sheets (from config or detector)
+        # Resolve sheets from config or run dynamic detection
         config = None if force_detect else self.load_config("Clover")
-        resolved_sheets = {}
+        resolved_sheets: dict[str, str | None] = {}
 
         if config and "sheets" in config:
-            # Validate configured sheets exist in this file
+            # Verify configured sheets exist in this specific workbook
             if all(s in available_sheets for s in config["sheets"].values() if s):
                 resolved_sheets = config["sheets"]
 
@@ -174,12 +214,12 @@ class CloverParser(BasePOSParser):
         except Exception as exc:
             raise ValueError(f"Clover: failed to read sheets ({items_sheet}, {mods_sheet}, {cats_sheet}) — {exc}") from exc
 
-        # Resolve columns for each sheet
+        # Dynamically resolve column headers for each sheet
         items_cols, items_extra, items_warn = self.detect_columns(items_df.columns.tolist(), self.ITEMS_COL_SPECS)
         mods_cols, mods_extra, mods_warn = self.detect_columns(mods_df.columns.tolist(), self.MODIFIERS_COL_SPECS)
         cats_cols, cats_extra, cats_warn = self.detect_columns(cats_df.columns.tolist(), self.CATEGORIES_COL_SPECS)
 
-        # Save configuration
+        # Cache resolved mapping to configs/clover_column_map.json
         self.save_config("Clover", {
             "sheets": resolved_sheets,
             "columns": {
@@ -195,6 +235,7 @@ class CloverParser(BasePOSParser):
             "warnings": items_warn + mods_warn + cats_warn,
         })
 
+        # Process each sheet into standardized structures
         categories = self._parse_categories(cats_df, cats_cols)
         modifier_groups = self._parse_modifier_groups(mods_df, mods_cols)
         items = self._parse_items(items_df, items_cols, items_extra)
@@ -207,10 +248,16 @@ class CloverParser(BasePOSParser):
         }
 
     # ------------------------------------------------------------------
-    # Parsers with dynamic mapping
+    # Sheet Parsers with Forward-Fill (ffill) Logic
     # ------------------------------------------------------------------
 
-    def _parse_categories(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict]:
+    def _parse_categories(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict[str, Any]]:
+        """
+        Extract unique categories from the Categories sheet.
+
+        Clover categories span multiple rows (one per sorted item).
+        Forward-fill propagates Category ID and Category Name down all rows.
+        """
         id_col = col_map.get("category_id") or "Category ID"
         name_col = col_map.get("category_name") or "Category Name"
 
@@ -218,7 +265,7 @@ class CloverParser(BasePOSParser):
         df[name_col] = df[name_col].ffill()
 
         seen: set[str] = set()
-        categories: list[dict] = []
+        categories: list[dict[str, Any]] = []
 
         for _, row in df.iterrows():
             cat_name = self.safe_str(row.get(name_col))
@@ -234,7 +281,15 @@ class CloverParser(BasePOSParser):
 
         return categories
 
-    def _parse_modifier_groups(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict]:
+    def _parse_modifier_groups(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict[str, Any]]:
+        """
+        Extract modifier groups and their modifier choices from Modifier Groups sheet.
+
+        Row-spanning pattern:
+          Row 1: Group ID, Group Name, Pop up Automatically, First Modifier, Price
+          Row 2..N: (Group ID and Name are blank/NaN), Next Modifier, Price
+        Forward-fill on Group ID and Group Name resolves this.
+        """
         gid_col = col_map.get("group_id") or "Modifier Group ID"
         gname_col = col_map.get("group_name") or "Modifier Group Name"
         popup_col = col_map.get("auto_popup") or "Pop up Automatically?"
@@ -248,7 +303,7 @@ class CloverParser(BasePOSParser):
         if popup_col in df.columns:
             df[popup_col] = df[popup_col].ffill()
 
-        groups: dict[str, dict] = {}
+        groups: dict[str, dict[str, Any]] = {}
 
         for _, row in df.iterrows():
             group_id = self.safe_str(row.get(gid_col))
@@ -285,7 +340,23 @@ class CloverParser(BasePOSParser):
         df: pd.DataFrame,
         col_map: dict[str, str | None],
         extra_cols: list[str],
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
+        """
+        Extract items and associate all their modifier groups.
+
+        Row-spanning pattern:
+          An item with N modifier groups spans N rows in the Clover export.
+          Row 1: ID, Name, Price, Cost, Categories, Modifier Group 1
+          Row 2: (ID, Name, Price are NaN), Modifier Group 2
+          Row 3: (ID, Name, Price are NaN), Modifier Group 3
+
+        Resolution:
+          1. Forward-fill ID, Name, Categories, and scalar fields.
+          2. Group by Clover ID.
+          3. Collect all unique non-empty Modifier Groups for that item.
+          4. Split comma-separated Printer Labels into list.
+          5. Collect all unmapped extra columns into `extra_fields`.
+        """
         id_col = col_map.get("id") or "Clover ID"
         name_col = col_map.get("name") or "Name"
         cat_col = col_map.get("category") or "Categories"
@@ -297,12 +368,13 @@ class CloverParser(BasePOSParser):
         printers_col = col_map.get("printers")
         mg_col = col_map.get("modifier_groups")
 
+        # Forward-fill identity columns
         df[id_col] = df[id_col].ffill()
         df[name_col] = df[name_col].ffill()
         if cat_col in df.columns:
             df[cat_col] = df[cat_col].ffill()
 
-        # Forward-fill other non-modifier fields so group has consistent values
+        # Forward-fill other scalar attributes
         for c in [alt_col, price_col, cost_col, sku_col, hidden_col, printers_col]:
             if c and c in df.columns:
                 df[c] = df[c].ffill()
@@ -312,9 +384,10 @@ class CloverParser(BasePOSParser):
             if c in df.columns:
                 df[c] = df[c].ffill()
 
-        items: list[dict] = []
+        items: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
 
+        # Group rows by item ID
         for clover_id, group in df.groupby(id_col, sort=False):
             clover_id_str = self.safe_str(clover_id)
             if not clover_id_str or clover_id_str in seen_ids:
@@ -323,7 +396,7 @@ class CloverParser(BasePOSParser):
 
             first = group.iloc[0]
 
-            # Collect modifier group names across rows
+            # Collect modifier group names across all continuation rows
             mod_group_names: list[str] = []
             if mg_col and mg_col in df.columns:
                 for _, row in group.iterrows():
@@ -331,18 +404,18 @@ class CloverParser(BasePOSParser):
                     if mg and mg not in mod_group_names:
                         mod_group_names.append(mg)
 
-            # Printers
+            # Parse printer labels (comma-separated string e.g. "KDS, BAR" -> ['KDS', 'BAR'])
             printer_str = self.safe_str(first.get(printers_col)) if printers_col else ""
             printers = [p.strip() for p in printer_str.split(",") if p.strip()] if printer_str else []
 
-            # Extra fields from unmatched columns
-            extra_fields = {}
+            # Capture extra fields for zero data loss
+            extra_fields: dict[str, Any] = {}
             for col in extra_cols:
                 val = first.get(col)
                 if pd.notna(val):
                     extra_fields[col] = val
 
-            item_dict = {
+            item_dict: dict[str, Any] = {
                 "id": clover_id_str,
                 "category": self.safe_str(first.get(cat_col), "Uncategorized") if cat_col else "Uncategorized",
                 "name": self.safe_str(first.get(name_col), "Unnamed Item"),
@@ -364,7 +437,8 @@ class CloverParser(BasePOSParser):
         return items
 
     @staticmethod
-    def _parse_max_qty(value) -> int | None:
+    def _parse_max_qty(value: Any) -> int | None:
+        """Parse quantity strings/floats safely into positive integers."""
         try:
             v = int(float(value))
             return v if v > 0 else None

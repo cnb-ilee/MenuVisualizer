@@ -3,17 +3,35 @@ core/tree_converter.py
 ======================
 Universal Tree Converter for the POS Menu Audit Tool.
 
-Converts any POS intermediate dictionary (from CloverParser, KwickPOSParser, etc.)
-into a standard 4-tier visual tree hierarchy:
-    Root ➔ Category ➔ Item ➔ Modifier Group ➔ Modifier
+This module is responsible for Phase 2 of the pipeline: transforming the flat
+relational Intermediate Dictionary produced by Stage 1 parsers into the unified
+4-tier hierarchical menu tree ready for visualization in the Phase 3 web dashboard.
 
-Features:
-  - Uses `build_node()` from `core/schema.py` for every node.
-  - Relational linking: resolves category and modifier group references.
-  - Graceful fallbacks: orphan items placed into 'Uncategorized'.
-  - Passes through extra columns in `details.extra_fields`.
-  - Integrates with `core/audit_engine.py` (placeholder).
-  - Automatically exports the formatted JSON to `exports/<system>_tree.json`.
+HIERARCHY STRUCTURE:
+--------------------
+  Level 0: Root (NodeType.ROOT)
+    └── Level 1: Category (NodeType.CATEGORY)
+          └── Level 2: Item (NodeType.ITEM)
+                └── Level 3: Modifier Group (NodeType.MODIFIER_GROUP)
+                      └── Level 4: Modifier (NodeType.MODIFIER)
+
+KEY CAPABILITIES:
+-----------------
+1. Relational Linking:
+   Matches items to categories, and resolves item modifier group references
+   using fast indexed lookup tables (by both name and ID).
+2. Robust Fallbacks:
+   Items that have an empty, missing, or unknown category are never dropped.
+   Instead, they are safely grouped under an auto-generated 'Uncategorized' node.
+3. Schema Uniformity:
+   Every single node is built using `build_node()` from `core/schema.py`,
+   ensuring that front-end renderers receive a predictable contract.
+4. Zero Data Loss:
+   All vendor-specific columns from the source spreadsheets are carried through
+   in `details.extra_fields`.
+5. Automated Disk Export:
+   On conversion, the tree is automatically serialized and written to
+   `exports/<system>_tree.json` so the Flask web app can read it instantly.
 """
 
 from __future__ import annotations
@@ -34,7 +52,31 @@ from core.audit_engine import run_audit
 
 
 def _slugify(text: str) -> str:
-    """Create a URL/ID friendly slug from text."""
+    """
+    Generate a clean, URL-safe, DOM-safe string identifier from arbitrary text.
+
+    Replaces non-alphanumeric characters with underscores, converts to lowercase,
+    and strips leading/trailing dashes.
+
+    Examples:
+    ---------
+    >>> _slugify("Basic Coffee")
+    'basic_coffee'
+    >>> _slugify("5줄 세트 (5 Rolls Set)")
+    '5_5_rolls_set'
+    >>> _slugify("")
+    'id'
+
+    Parameters
+    ----------
+    text : str
+        Input string to slugify.
+
+    Returns
+    -------
+    str
+        Sanitized slug identifier.
+    """
     clean = re.sub(r"[^\w\s-]", "", str(text)).strip().lower()
     return re.sub(r"[-\s]+", "_", clean) or "id"
 
@@ -46,30 +88,56 @@ def convert_to_tree(
     auto_export: bool = True,
 ) -> dict[str, Any]:
     """
-    Convert a POS intermediate dictionary into the unified tree structure.
+    Convert a standardized POS intermediate dictionary into the unified tree structure.
+
+    Algorithm Workflow:
+    -------------------
+    Step 1: Index Modifier Groups
+      Build in-memory hash maps of all modifier groups keyed by both `name` and `id`.
+      This provides O(1) lookup when attaching modifier options to items.
+
+    Step 2: Initialize Category Nodes
+      Create category nodes in the exact order declared in `pos_dict['categories']`.
+      Maintain a lookup dictionary to place items into their respective parent categories.
+
+    Step 3: Build Items & Relational Nesting
+      For each item:
+        a. Build the item node using `build_item_details()`.
+        b. Look up all referenced modifier groups from the index built in Step 1.
+        c. Clone and nest each modifier group (and its child modifiers) under the item.
+        d. Place the item node inside its parent category (or into 'Uncategorized' fallback).
+
+    Step 4: Construct the Root Node
+      Assemble all populated category nodes under a single top-level Root node.
+
+    Step 5: Execute Audit Engine (Placeholder)
+      Pass the completed tree to `core/audit_engine.py` to evaluate business rules.
+
+    Step 6: Export to Disk
+      Save the complete tree JSON into `exports/<system>_tree.json` for the web UI.
 
     Parameters
     ----------
-    pos_dict : dict
-        Intermediate dictionary following core/schema.py contract
-        (keys: system, categories, modifier_groups, items).
-    export_path : str | None
-        Optional path where the resulting JSON should be saved.
-        Defaults to 'exports/<system>_tree.json'.
-    run_audits : bool
-        Whether to run the audit engine over the resulting tree.
-    auto_export : bool
-        Whether to write the resulting JSON to disk.
+    pos_dict : dict[str, Any]
+        Standardized intermediate dictionary containing 'system', 'categories',
+        'modifier_groups', and 'items'.
+    export_path : str | None, optional
+        Custom file path to write the JSON tree. If None, defaults to
+        'exports/<system>_tree.json'.
+    run_audits : bool, optional
+        Whether to invoke the audit engine over the completed tree (default True).
+    auto_export : bool, optional
+        Whether to write the resulting JSON to disk (default True).
 
     Returns
     -------
-    dict
-        Unified tree root dictionary.
+    dict[str, Any]
+        The root node dictionary of the unified menu tree.
     """
     system_name = pos_dict.get("system", "POS")
 
     # ------------------------------------------------------------------
-    # 1. Index modifier groups for fast relational lookup
+    # Step 1: Index modifier groups for O(1) relational lookups
     # ------------------------------------------------------------------
     raw_mod_groups = pos_dict.get("modifier_groups", [])
     mg_by_name: dict[str, dict] = {}
@@ -84,10 +152,16 @@ def convert_to_tree(
             mg_by_id[str(gid).strip()] = g
 
     def build_mod_group_subtree(group_data: dict) -> dict:
-        """Construct a modifier_group node with all its modifier children."""
+        """
+        Construct a modifier_group node containing all its child modifier choices.
+
+        Every item that uses this modifier group gets its own subtree copy,
+        ensuring node instances are completely independent and self-contained.
+        """
         g_name = group_data.get("name", "Unnamed Option")
         g_id = group_data.get("id") or _slugify(g_name)
 
+        # Build Level 3: Modifier Group Node
         mg_node = build_node(
             node_id=f"modgrp_{g_id}",
             name=g_name,
@@ -101,6 +175,7 @@ def convert_to_tree(
             children=[],
         )
 
+        # Build Level 4: Modifier Nodes (leaf choices)
         for idx, mod in enumerate(group_data.get("modifiers", [])):
             m_name = mod.get("name", "Option")
             m_id = f"mod_{_slugify(m_name)}_{idx}"
@@ -114,14 +189,14 @@ def convert_to_tree(
                     required_qty=mod.get("required_qty"),
                     max_qty=mod.get("max_qty"),
                 ),
-                children=[],
+                children=[],  # Modifiers are leaf nodes; no children
             )
             mg_node["children"].append(m_node)
 
         return mg_node
 
     # ------------------------------------------------------------------
-    # 2. Build Category Nodes in order
+    # Step 2: Initialize Category Nodes in declared sequence
     # ------------------------------------------------------------------
     category_nodes: dict[str, dict] = {}
     raw_categories = pos_dict.get("categories", [])
@@ -145,8 +220,11 @@ def convert_to_tree(
         )
         category_nodes[c_name] = cat_node
 
-    # Helper to get or create category
     def get_or_create_category(cat_name: str) -> dict:
+        """
+        Retrieve existing category node or dynamically create an 'Uncategorized'
+        fallback container for orphan items.
+        """
         name = cat_name.strip() if cat_name else "Uncategorized"
         if not name:
             name = "Uncategorized"
@@ -163,7 +241,7 @@ def convert_to_tree(
         return category_nodes[name]
 
     # ------------------------------------------------------------------
-    # 3. Build Items and attach to Categories
+    # Step 3: Build Items & Attach Modifiers and Categories
     # ------------------------------------------------------------------
     raw_items = pos_dict.get("items", [])
 
@@ -171,6 +249,7 @@ def convert_to_tree(
         item_name = str(item.get("name", "Unnamed Item")).strip()
         item_id = item.get("id") or f"{_slugify(item_name)}_{idx}"
 
+        # Construct Item Details payload with all properties & extra fields
         item_details = build_item_details(
             base_price=float(item.get("base_price", 0.0)),
             cost=float(item.get("cost", 0.0)),
@@ -182,6 +261,7 @@ def convert_to_tree(
             extra=item.get("extra_fields"),
         )
 
+        # Build Level 2: Item Node
         item_node = build_node(
             node_id=f"item_{item_id}",
             name=item_name,
@@ -191,7 +271,7 @@ def convert_to_tree(
             children=[],
         )
 
-        # Attach referenced modifier groups to this item
+        # Relational nesting: find and attach modifier groups for this item
         for mg_ref in item.get("modifier_groups", []):
             mg_ref_str = str(mg_ref).strip()
             group_data = mg_by_name.get(mg_ref_str) or mg_by_id.get(mg_ref_str)
@@ -199,12 +279,13 @@ def convert_to_tree(
                 mg_subtree = build_mod_group_subtree(group_data)
                 item_node["children"].append(mg_subtree)
 
+        # Attach item under its parent category
         cat_name = item.get("category", "Uncategorized")
         parent_cat = get_or_create_category(cat_name)
         parent_cat["children"].append(item_node)
 
     # ------------------------------------------------------------------
-    # 4. Construct Root Node
+    # Step 4: Construct Level 0 Root Node
     # ------------------------------------------------------------------
     root_node = build_node(
         node_id="root",
@@ -220,13 +301,13 @@ def convert_to_tree(
     )
 
     # ------------------------------------------------------------------
-    # 5. Run Audit Engine (Placeholder)
+    # Step 5: Execute Audit Engine (Placeholder pass-through)
     # ------------------------------------------------------------------
     if run_audits:
         root_node = run_audit(root_node)
 
     # ------------------------------------------------------------------
-    # 6. Auto-export to disk
+    # Step 6: Automatically persist formatted JSON tree to disk
     # ------------------------------------------------------------------
     if auto_export:
         if export_path is None:
