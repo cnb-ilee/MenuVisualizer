@@ -1,69 +1,115 @@
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+"""
+main.py
+=======
+Desktop Application Launcher for the POS Menu Visualizer & Audit Tool.
 
-# Import our compartmentalized modules
-from excel_parsers import parse_clover_export, parse_kwick_pos_export
-from tree_viewer import UniversalTreeViewer
+Launches the application as a standalone native Windows desktop application
+using PyWebView (powered by Microsoft Edge WebView2 runtime).
 
-class MainApplication:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("Multi-POS Inventory Tree Viewer")
-        self.root.geometry("850x650")
+MODES:
+------
+1. Desktop Mode (Default):
+   Opens a native desktop window with no browser address bar or tabs.
+   When the user clicks the 'X' button, the application exits cleanly.
+       .\\.venv\\Scripts\\python main.py
 
-        # Top Bar: File Type & Loading Controls
-        self.control_frame = ttk.Frame(root, padding="10")
-        self.control_frame.pack(fill=tk.X)
+2. Browser Mode:
+   Starts the local server and automatically pops open the default web browser.
+       .\\.venv\\Scripts\\python main.py --browser
 
-        ttk.Label(self.control_frame, text="Select POS Format:").pack(side=tk.LEFT, padx=5)
-        
-        # Dropdown selection for POS system type
-        self.pos_type_var = tk.StringVar(value="Clover")
-        self.pos_selector = ttk.Combobox(
-            self.control_frame, 
-            textvariable=self.pos_type_var, 
-            values=["Clover", "Kwick POS"], 
-            state="readonly",
-            width=12
+3. Server Mode:
+   Runs as a headless HTTP service (useful for remote access or testing).
+       .\\.venv\\Scripts\\python main.py --server
+"""
+
+import os
+import sys
+import argparse
+
+# Ensure project root is in sys.path
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE_DIR)
+
+from app.app import app
+
+
+def run_desktop():
+    """
+    Launch the application inside a native desktop window using pywebview.
+    Uses Microsoft Edge WebView2 runtime for crisp zero-truncation rendering.
+    """
+    try:
+        import webview
+        window = webview.create_window(
+            title="POS Menu Visualizer & Audit Tool",
+            url=app,
+            width=1360,
+            height=860,
+            min_size=(960, 600),
+            text_select=True,
         )
-        self.pos_selector.pack(side=tk.LEFT, padx=5)
+        webview.start()
+    except Exception as exc:
+        print(f"Native desktop window unavailable ({exc}). Falling back to browser mode...")
+        run_browser()
 
-        self.load_btn = ttk.Button(self.control_frame, text="Import & View Excel", command=self.import_file)
-        self.load_btn.pack(side=tk.LEFT, padx=10)
 
-        self.status_label = ttk.Label(self.control_frame, text="Ready", font=("Arial", 9, "italic"))
-        self.status_label.pack(side=tk.RIGHT, padx=5)
+def run_browser():
+    """
+    Start the local Flask server and automatically launch the default web browser.
+    """
+    import threading
+    import webbrowser
 
-        # Main Visualization Canvas
-        self.viewer_widget = UniversalTreeViewer(root)
+    port = 5000
+    url = f"http://127.0.0.1:{port}"
 
-    def import_file(self):
-        file_path = filedialog.askopenfilename(filetypes=[("Excel Files", "*.xlsx *.xls")])
-        if not file_path:
-            return
+    def _open_url():
+        webbrowser.open(url)
 
-        selected_pos = self.pos_type_var.get()
-        self.status_label.config(text="Processing parsing logic...")
-        
-        try:
-            # Route processing based on file selection rules
-            if selected_pos == "Clover":
-                parsed_records = parse_clover_export(file_path)
-            elif selected_pos == "Kwick POS":
-                parsed_records = parse_kwick_pos_export(file_path)
-            else:
-                raise ValueError("Unknown POS Engine Profile chosen.")
+    # Delay browser opening slightly to ensure server socket is listening
+    threading.Timer(1.25, _open_url).start()
 
-            # Hand standardized payload directly over to GUI pipeline
-            self.viewer_widget.display_data(parsed_records)
-            self.status_label.config(text=f"Loaded: {file_path.split('/')[-1]}")
-            messagebox.showinfo("Import Success", f"Successfully mapped hierarchy into standard visual engine.")
+    print("=" * 60)
+    print("POS MENU VISUALIZER & AUDIT TOOL")
+    print(f"Launching in default browser: {url}")
+    print("=" * 60)
+    app.run(host="127.0.0.1", port=port, debug=False)
 
-        except Exception as e:
-            self.status_label.config(text="Error on last action")
-            messagebox.showerror("IO Processing Error", str(e))
+
+def run_server_only():
+    """
+    Run as a headless HTTP service.
+    """
+    port = 5000
+    print("=" * 60)
+    print("POS MENU VISUALIZER — Server Mode")
+    print(f"Listening at: http://127.0.0.1:{port}")
+    print("=" * 60)
+    app.run(host="127.0.0.1", port=port, debug=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="POS Menu Visualizer Desktop Launcher")
+    parser.add_argument(
+        "--server",
+        action="store_true",
+        help="Run as headless web server without opening a GUI window",
+    )
+    parser.add_argument(
+        "--browser",
+        action="store_true",
+        help="Run web server and auto-open in default web browser",
+    )
+    args = parser.parse_args()
+
+    if args.server:
+        run_server_only()
+    elif args.browser:
+        run_browser()
+    else:
+        run_desktop()
+
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    app = MainApplication(root)
-    root.mainloop()
+    main()
