@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>POS Menu Visualizer & Audit Tool</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Top Navigation & Controls Bar -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-icon">🍽️</span>
+        <div class="brand-text">
+          <h1>POS Menu Visualizer</h1>
+          <span class="subtext">Hierarchical Audit & Inspection Tool</span>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <!-- POS System Switcher -->
+        <div class="control-group">
+          <label for="pos-select">POS System:</label>
+          <select id="pos-select" class="dropdown">
+            <option value="" disabled selected>Loading systems...</option>
+          </select>
+          <button id="btn-refresh" class="btn btn-secondary" title="Re-parse Excel workbook from disk">
+            🔄 Refresh
+          </button>
+        </div>
+
+        <!-- Global Search Bar -->
+        <div class="control-group search-group">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="search-input" placeholder="Search categories, items, modifiers..." autocomplete="off">
+          <button id="btn-clear-search" class="btn-icon" title="Clear search" style="display: none;">✕</button>
+        </div>
+
+        <!-- Tree Expansion Toggles -->
+        <div class="control-group action-group">
+          <button id="btn-expand-all" class="btn btn-outline" title="Expand all tree branches">
+            ➕ Expand All
+          </button>
+          <button id="btn-collapse-all" class="btn btn-outline" title="Collapse all tree branches">
+            ➖ Collapse All
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Sub-header Statistics Bar -->
+    <section class="stats-bar" id="stats-bar">
+      <div class="stat-pill"><span class="stat-label">System:</span> <strong id="stat-system">—</strong></div>
+      <div class="stat-pill"><span class="stat-label">Categories:</span> <strong id="stat-categories">0</strong></div>
+      <div class="stat-pill"><span class="stat-label">Items:</span> <strong id="stat-items">0</strong></div>
+      <div class="stat-pill"><span class="stat-label">Modifier Groups:</span> <strong id="stat-modgroups">0</strong></div>
+      <div class="stat-pill search-results-pill" id="search-count" style="display: none;">
+        <span>Matches found:</span> <strong id="search-matches">0</strong>
+      </div>
+    </section>
+
+    <!-- Main Dual-Pane Workspace -->
+    <main class="workspace">
+      <!-- Left Pane: Interactive Menu Tree -->
+      <section class="pane tree-pane" id="tree-pane">
+        <div class="pane-header">
+          <h2>Menu Hierarchy</h2>
+          <span class="badge-legend">
+            <span class="badge badge-category">Category</span>
+            <span class="badge badge-item">Item</span>
+            <span class="badge badge-modgroup">Group</span>
+            <span class="badge badge-modifier">Choice</span>
+          </span>
+        </div>
+        <div class="tree-viewport" id="tree-container">
+          <div class="loading-state">
+            <div class="spinner"></div>
+            <p>Loading menu tree...</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Pane: Node Details Inspector -->
+      <section class="pane inspector-pane" id="inspector-pane">
+        <div class="pane-header">
+          <h2>Node Inspector</h2>
+          <span class="pane-subtitle" id="inspector-node-type">No selection</span>
+        </div>
+        <div class="inspector-viewport" id="inspector-content">
+          <div class="empty-inspector">
+            <div class="empty-icon">👆</div>
+            <h3>Select a Node to Inspect</h3>
+            <p>Click on any Category, Item, Modifier Group, or Modifier in the left pane to view its full pricing, routing, and vendor metadata.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Notification Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="{{ url_for('static', filename='js/tree.js') }}"></script>
+</body>
+</html>

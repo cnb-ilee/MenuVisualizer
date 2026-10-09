@@ -1,0 +1,665 @@
+/**
+ * app/static/js/tree.js
+ * =====================
+ * Interactive Tree Controller for POS Menu Visualizer.
+ *
+ * Responsibilities:
+ * 1. Fetch available POS systems and load tree JSON via REST API.
+ * 2. Recursively render 4-tier menu hierarchy using native <details>/<summary>.
+ * 3. Provide live search filtering with automatic ancestor auto-expansion.
+ * 4. Expand All / Collapse All controls.
+ * 5. Handle node selection and render the rich right-pane Inspector Card.
+ * 6. Support on-demand Excel re-parsing via the Refresh button.
+ */
+
+(function () {
+  "use strict";
+
+  // Application State
+  const state = {
+    currentSystem: null,
+    treeData: null,
+    selectedNode: null,
+    searchQuery: "",
+  };
+
+  // DOM Elements Cache
+  const elements = {
+    posSelect: document.getElementById("pos-select"),
+    btnRefresh: document.getElementById("btn-refresh"),
+    searchInput: document.getElementById("search-input"),
+    btnClearSearch: document.getElementById("btn-clear-search"),
+    btnExpandAll: document.getElementById("btn-expand-all"),
+    btnCollapseAll: document.getElementById("btn-collapse-all"),
+    treeContainer: document.getElementById("tree-container"),
+    inspectorContent: document.getElementById("inspector-content"),
+    inspectorNodeType: document.getElementById("inspector-node-type"),
+    statSystem: document.getElementById("stat-system"),
+    statCategories: document.getElementById("stat-categories"),
+    statItems: document.getElementById("stat-items"),
+    statModgroups: document.getElementById("stat-modgroups"),
+    searchCount: document.getElementById("search-count"),
+    searchMatches: document.getElementById("search-matches"),
+    toastContainer: document.getElementById("toast-container"),
+  };
+
+  // ------------------------------------------------------------------
+  // 1. Initialization & System Loading
+  // ------------------------------------------------------------------
+
+  async function init() {
+    bindEvents();
+    await loadPosSystems();
+  }
+
+  function bindEvents() {
+    elements.posSelect.addEventListener("change", (e) => {
+      loadTree(e.target.value);
+    });
+
+    elements.btnRefresh.addEventListener("click", () => {
+      if (state.currentSystem) {
+        refreshTree(state.currentSystem);
+      }
+    });
+
+    elements.searchInput.addEventListener("input", (e) => {
+      handleSearch(e.target.value);
+    });
+
+    elements.btnClearSearch.addEventListener("click", () => {
+      elements.searchInput.value = "";
+      handleSearch("");
+      elements.searchInput.focus();
+    });
+
+    elements.btnExpandAll.addEventListener("click", () => {
+      toggleAllDetails(true);
+    });
+
+    elements.btnCollapseAll.addEventListener("click", () => {
+      toggleAllDetails(false);
+    });
+  }
+
+  async function loadPosSystems() {
+    try {
+      const response = await fetch("/api/pos-systems");
+      const data = await response.json();
+      const systems = data.systems || [];
+
+      elements.posSelect.innerHTML = "";
+
+      if (systems.length === 0) {
+        elements.posSelect.innerHTML = '<option value="">No POS systems found</option>';
+        showEmptyState("No POS export files found in imports/ or exports/.");
+        return;
+      }
+
+      systems.forEach((sys) => {
+        const option = document.createElement("option");
+        option.value = sys.id;
+        option.textContent = sys.name;
+        elements.posSelect.appendChild(option);
+      });
+
+      // Default to the first available system
+      const initialSystem = systems[0].id;
+      elements.posSelect.value = initialSystem;
+      await loadTree(initialSystem);
+    } catch (err) {
+      showToast(`Failed to load POS systems list: ${err.message}`, "error");
+      showEmptyState("Could not connect to the backend API.");
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 2. Fetching & Parsing Tree Data
+  // ------------------------------------------------------------------
+
+  async function loadTree(systemId) {
+    state.currentSystem = systemId;
+    state.selectedNode = null;
+    clearInspector();
+    showLoading();
+
+    try {
+      const response = await fetch(`/api/tree/${systemId}`);
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `HTTP ${response.status}`);
+      }
+
+      const tree = await response.json();
+      state.treeData = tree;
+      updateStatsBar(tree);
+      renderTree(tree);
+      showToast(`Loaded ${tree.name || systemId}`, "success");
+    } catch (err) {
+      showEmptyState(`Error loading menu tree: ${err.message}`);
+      showToast(err.message, "error");
+    }
+  }
+
+  async function refreshTree(systemId) {
+    const originalText = elements.btnRefresh.textContent;
+    elements.btnRefresh.textContent = "⏳ Re-parsing...";
+    elements.btnRefresh.disabled = true;
+
+    try {
+      const response = await fetch(`/api/refresh/${systemId}`, { method: "POST" });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || `Refresh failed with status ${response.status}`);
+      }
+
+      state.treeData = result.tree;
+      state.selectedNode = null;
+      clearInspector();
+      updateStatsBar(result.tree);
+      renderTree(result.tree);
+      showToast(result.message || "Workbook re-parsed and tree refreshed!", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      elements.btnRefresh.textContent = originalText;
+      elements.btnRefresh.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 3. Tree Rendering Engine
+  // ------------------------------------------------------------------
+
+  function renderTree(rootNode) {
+    elements.treeContainer.innerHTML = "";
+    if (!rootNode || !rootNode.children || rootNode.children.length === 0) {
+      showEmptyState("The selected POS export does not contain any categories.");
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+
+    // Render Level 1: Categories
+    rootNode.children.forEach((categoryNode) => {
+      const catElement = createTreeNodeElement(categoryNode, "category");
+      fragment.appendChild(catElement);
+    });
+
+    elements.treeContainer.appendChild(fragment);
+
+    // Expand top-level categories by default for easy initial browsing
+    const topCategories = elements.treeContainer.querySelectorAll(":scope > .tree-node > details");
+    topCategories.forEach((catDetails, idx) => {
+      if (idx < 3) catDetails.open = true; // Open first 3 categories
+    });
+  }
+
+  function createTreeNodeElement(node, tierType) {
+    const hasChildren = node.children && node.children.length > 0;
+    const wrapper = document.createElement("div");
+    wrapper.className = "tree-node";
+    wrapper.dataset.nodeId = node.id;
+    wrapper.dataset.nodeType = node.type || tierType;
+    wrapper.dataset.nodeName = (node.name || "").toLowerCase();
+    wrapper.dataset.nodeAlt = (node.alt_name || "").toLowerCase();
+
+    if (hasChildren) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+
+      // Chevron Icon
+      const chevron = document.createElement("span");
+      chevron.className = "tree-chevron";
+      chevron.innerHTML = "▶";
+
+      // Badge
+      const badge = createBadge(node.type || tierType);
+
+      // Label (Zero Truncation)
+      const label = document.createElement("span");
+      label.className = "node-label";
+      label.textContent = node.name || "Unnamed";
+
+      // Alt Name (Korean)
+      if (node.alt_name && node.alt_name !== node.name) {
+        const altSpan = document.createElement("span");
+        altSpan.className = "node-alt-name";
+        altSpan.textContent = `(${node.alt_name})`;
+        label.appendChild(altSpan);
+      }
+
+      summary.appendChild(chevron);
+      summary.appendChild(badge);
+      summary.appendChild(label);
+
+      // Price pill for Items
+      if (node.details && typeof node.details.base_price === "number" && node.details.base_price > 0) {
+        const pricePill = document.createElement("span");
+        pricePill.className = "node-price-pill";
+        pricePill.textContent = `$${node.details.base_price.toFixed(2)}`;
+        summary.appendChild(pricePill);
+      }
+
+      // Printer pills for Items
+      if (node.details && Array.isArray(node.details.printers) && node.details.printers.length > 0) {
+        const printPill = document.createElement("span");
+        printPill.className = "node-printer-pill";
+        printPill.textContent = `🖨️ ${node.details.printers.join(", ")}`;
+        summary.appendChild(printPill);
+      }
+
+      // Summary Click -> Select node for inspection
+      summary.addEventListener("click", (e) => {
+        // Allow toggle via chevron click, but always select for inspection
+        selectNode(node, wrapper);
+      });
+
+      details.appendChild(summary);
+
+      // Recursively append children
+      node.children.forEach((child) => {
+        const nextTier = getNextTier(node.type || tierType);
+        const childElem = createTreeNodeElement(child, nextTier);
+        details.appendChild(childElem);
+      });
+
+      wrapper.appendChild(details);
+    } else {
+      // Leaf Node (e.g., individual modifier choice)
+      const leaf = document.createElement("div");
+      leaf.className = "tree-leaf";
+
+      const badge = createBadge(node.type || tierType);
+
+      const label = document.createElement("span");
+      label.className = "node-label";
+      label.textContent = node.name || "Unnamed Option";
+
+      if (node.alt_name && node.alt_name !== node.name) {
+        const altSpan = document.createElement("span");
+        altSpan.className = "node-alt-name";
+        altSpan.textContent = `(${node.alt_name})`;
+        label.appendChild(altSpan);
+      }
+
+      leaf.appendChild(badge);
+      leaf.appendChild(label);
+
+      // Modifier Price (if > 0)
+      if (node.details && typeof node.details.price === "number" && node.details.price > 0) {
+        const pricePill = document.createElement("span");
+        pricePill.className = "node-price-pill";
+        pricePill.textContent = `+$${node.details.price.toFixed(2)}`;
+        leaf.appendChild(pricePill);
+      }
+
+      leaf.addEventListener("click", () => {
+        selectNode(node, leaf);
+      });
+
+      wrapper.appendChild(leaf);
+    }
+
+    return wrapper;
+  }
+
+  function createBadge(type) {
+    const badge = document.createElement("span");
+    const t = (type || "").toLowerCase();
+
+    badge.className = `badge badge-${t}`;
+    switch (t) {
+      case "category":
+        badge.textContent = "Category";
+        break;
+      case "item":
+        badge.textContent = "Item";
+        break;
+      case "modifier_group":
+        badge.textContent = "Group";
+        break;
+      case "modifier":
+        badge.textContent = "Choice";
+        break;
+      default:
+        badge.textContent = type;
+    }
+    return badge;
+  }
+
+  function getNextTier(currentTier) {
+    switch (currentTier) {
+      case "category": return "item";
+      case "item": return "modifier_group";
+      case "modifier_group": return "modifier";
+      default: return "modifier";
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 4. Node Selection & Inspector Card Rendering
+  // ------------------------------------------------------------------
+
+  function selectNode(node, element) {
+    state.selectedNode = node;
+
+    // Remove active styling from previously selected nodes
+    document.querySelectorAll(".tree-node.selected, .tree-leaf.selected").forEach((el) => {
+      el.classList.remove("selected");
+    });
+
+    element.classList.add("selected");
+    renderInspector(node);
+  }
+
+  function renderInspector(node) {
+    elements.inspectorNodeType.textContent = `${(node.type || "Node").toUpperCase()}`;
+    const details = node.details || {};
+
+    const card = document.createElement("div");
+    card.className = "inspector-card";
+
+    // 1. Header Section
+    const titleSection = document.createElement("div");
+    titleSection.className = "inspector-title-section";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "inspector-title-row";
+
+    const title = document.createElement("div");
+    title.className = "inspector-title";
+    title.textContent = node.name;
+
+    const badge = createBadge(node.type);
+    titleRow.appendChild(title);
+    titleRow.appendChild(badge);
+    titleSection.appendChild(titleRow);
+
+    if (node.alt_name && node.alt_name !== node.name) {
+      const alt = document.createElement("div");
+      alt.className = "inspector-alt-name";
+      alt.textContent = `🇰🇷 Korean: ${node.alt_name}`;
+      titleSection.appendChild(alt);
+    }
+
+    const idTag = document.createElement("div");
+    idTag.className = "inspector-id-tag";
+    idTag.textContent = `Node ID: ${node.id}`;
+    titleSection.appendChild(idTag);
+    card.appendChild(titleSection);
+
+    // 2. Pricing & Financials (for Items & Modifiers)
+    const hasItemPrice = typeof details.base_price === "number";
+    const hasModPrice = typeof details.price === "number";
+
+    if (hasItemPrice || hasModPrice) {
+      const priceSection = document.createElement("div");
+      priceSection.className = "inspector-section";
+      priceSection.innerHTML = `<h4>💰 Pricing & Financials</h4>`;
+
+      const grid = document.createElement("div");
+      grid.className = "inspector-grid";
+
+      if (hasItemPrice) {
+        grid.innerHTML += `
+          <div class="inspector-item">
+            <span class="inspector-label">Base Retail Price</span>
+            <span class="inspector-value highlight-price">$${details.base_price.toFixed(2)}</span>
+          </div>
+          <div class="inspector-item">
+            <span class="inspector-label">Cost of Goods</span>
+            <span class="inspector-value">$${(details.cost || 0).toFixed(2)}</span>
+          </div>
+          <div class="inspector-item">
+            <span class="inspector-label">SKU / Barcode</span>
+            <span class="inspector-value">${details.sku || "—"}</span>
+          </div>
+        `;
+      } else if (hasModPrice) {
+        grid.innerHTML += `
+          <div class="inspector-item">
+            <span class="inspector-label">Choice Price</span>
+            <span class="inspector-value highlight-price">$${details.price.toFixed(2)}</span>
+          </div>
+          <div class="inspector-item">
+            <span class="inspector-label">Required Quantity</span>
+            <span class="inspector-value">${details.required_qty !== null ? details.required_qty : "—"}</span>
+          </div>
+          <div class="inspector-item">
+            <span class="inspector-label">Max Quantity</span>
+            <span class="inspector-value">${details.max_qty !== null ? details.max_qty : "—"}</span>
+          </div>
+        `;
+      }
+
+      priceSection.appendChild(grid);
+      card.appendChild(priceSection);
+    }
+
+    // 3. Kitchen & Hardware Routing (for Items)
+    if (node.type === "item") {
+      const routingSection = document.createElement("div");
+      routingSection.className = "inspector-section";
+      routingSection.innerHTML = `<h4>🖨️ Kitchen & Hardware Routing</h4>`;
+
+      const printers = details.printers || [];
+      if (printers.length > 0) {
+        routingSection.innerHTML += `
+          <div class="inspector-item">
+            <span class="inspector-label">Routing Stations</span>
+            <span class="inspector-value">${printers.map(p => `<span class="node-printer-pill">🖨️ ${p}</span>`).join(" ")}</span>
+          </div>
+        `;
+      } else {
+        routingSection.innerHTML += `
+          <div class="inspector-item">
+            <span class="inspector-label">Routing Status</span>
+            <span class="inspector-value" style="color: #dc2626;">⚠️ No kitchen printers configured</span>
+          </div>
+        `;
+      }
+      card.appendChild(routingSection);
+    }
+
+    // 4. Modifier Group Rules (for Modifier Groups)
+    if (node.type === "modifier_group") {
+      const ruleSection = document.createElement("div");
+      ruleSection.className = "inspector-section";
+      ruleSection.innerHTML = `<h4>⚙️ Selection Constraints</h4>`;
+
+      const grid = document.createElement("div");
+      grid.className = "inspector-grid";
+      grid.innerHTML = `
+        <div class="inspector-item">
+          <span class="inspector-label">Auto-Popup on Register</span>
+          <span class="inspector-value">${details.auto_popup ? "✅ Yes" : "❌ No"}</span>
+        </div>
+        <div class="inspector-item">
+          <span class="inspector-label">Min Selection</span>
+          <span class="inspector-value">${details.min_select !== null ? details.min_select : "0 (Optional)"}</span>
+        </div>
+        <div class="inspector-item">
+          <span class="inspector-label">Max Selection</span>
+          <span class="inspector-value">${details.max_select !== null ? details.max_select : "Unlimited"}</span>
+        </div>
+        <div class="inspector-item">
+          <span class="inspector-label">Total Choices</span>
+          <span class="inspector-value">${node.children ? node.children.length : 0} options</span>
+        </div>
+      `;
+      ruleSection.appendChild(grid);
+      card.appendChild(ruleSection);
+    }
+
+    // 5. Vendor Extra Fields (Zero Data Loss)
+    if (details.extra_fields && Object.keys(details.extra_fields).length > 0) {
+      const extraSection = document.createElement("div");
+      extraSection.className = "inspector-section";
+      extraSection.innerHTML = `<h4>📦 Vendor Extra Fields</h4>`;
+
+      const table = document.createElement("table");
+      table.className = "extra-table";
+      table.innerHTML = `<thead><tr><th>Field</th><th>Value</th></tr></thead><tbody></tbody>`;
+      const tbody = table.querySelector("tbody");
+
+      Object.entries(details.extra_fields).forEach(([k, v]) => {
+        const row = document.createElement("tr");
+        row.innerHTML = `<th>${escapeHtml(k)}</th><td>${escapeHtml(String(v))}</td>`;
+        tbody.appendChild(row);
+      });
+
+      extraSection.appendChild(table);
+      card.appendChild(extraSection);
+    }
+
+    // 6. Raw JSON Viewer (Collapsible)
+    const jsonSection = document.createElement("details");
+    jsonSection.className = "inspector-section";
+    jsonSection.innerHTML = `
+      <summary style="cursor: pointer; font-weight: 700; font-size: 0.85rem; color: var(--text-muted);">
+        🔍 View Raw Node JSON
+      </summary>
+      <pre class="json-viewer" style="margin-top: 0.6rem;">${escapeHtml(JSON.stringify(node, null, 2))}</pre>
+    `;
+    card.appendChild(jsonSection);
+
+    elements.inspectorContent.innerHTML = "";
+    elements.inspectorContent.appendChild(card);
+  }
+
+  function clearInspector() {
+    elements.inspectorNodeType.textContent = "No selection";
+    elements.inspectorContent.innerHTML = `
+      <div class="empty-inspector">
+        <div class="empty-icon">👆</div>
+        <h3>Select a Node to Inspect</h3>
+        <p>Click on any Category, Item, Modifier Group, or Modifier in the left pane to view its full pricing, routing, and vendor metadata.</p>
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------
+  // 5. Search & Live Filtering
+  // ------------------------------------------------------------------
+
+  function handleSearch(query) {
+    state.searchQuery = (query || "").trim().toLowerCase();
+    elements.btnClearSearch.style.display = state.searchQuery ? "block" : "none";
+
+    const allTreeNodes = elements.treeContainer.querySelectorAll(".tree-node");
+    if (!state.searchQuery) {
+      // Reset search: unhide all nodes and remove highlights
+      allTreeNodes.forEach((nodeEl) => {
+        nodeEl.classList.remove("search-hidden");
+        removeHighlights(nodeEl);
+      });
+      elements.searchCount.style.display = "none";
+      return;
+    }
+
+    let matchCount = 0;
+
+    allTreeNodes.forEach((nodeEl) => {
+      const name = nodeEl.dataset.nodeName || "";
+      const alt = nodeEl.dataset.nodeAlt || "";
+      const matches = name.includes(state.searchQuery) || alt.includes(state.searchQuery);
+
+      if (matches) {
+        matchCount++;
+        nodeEl.classList.remove("search-hidden");
+
+        // Automatically open all ancestor <details> so matching node is visible
+        let parentDetails = nodeEl.parentElement.closest("details");
+        while (parentDetails) {
+          parentDetails.open = true;
+          const parentNode = parentDetails.closest(".tree-node");
+          if (parentNode) {
+            parentNode.classList.remove("search-hidden");
+          }
+          parentDetails = parentDetails.parentElement.closest("details");
+        }
+      } else {
+        // If it's a leaf node that doesn't match, hide it
+        const hasMatchingDescendant = nodeEl.querySelector(`.tree-node:not(.search-hidden)`);
+        if (!hasMatchingDescendant) {
+          nodeEl.classList.add("search-hidden");
+        } else {
+          nodeEl.classList.remove("search-hidden");
+        }
+      }
+    });
+
+    elements.searchMatches.textContent = matchCount;
+    elements.searchCount.style.display = "inline-flex";
+  }
+
+  function removeHighlights(container) {
+    container.querySelectorAll("mark").forEach((m) => {
+      const parent = m.parentNode;
+      parent.replaceChild(document.createTextNode(m.textContent), m);
+      parent.normalize();
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 6. UI Helpers (Expand/Collapse All, Toasts, Stats)
+  // ------------------------------------------------------------------
+
+  function toggleAllDetails(openState) {
+    const allDetails = elements.treeContainer.querySelectorAll("details");
+    allDetails.forEach((d) => {
+      d.open = openState;
+    });
+  }
+
+  function updateStatsBar(tree) {
+    const details = tree.details || {};
+    elements.statSystem.textContent = details.system || state.currentSystem || "POS";
+    elements.statCategories.textContent = details.total_categories || (tree.children ? tree.children.length : 0);
+    elements.statItems.textContent = details.total_items || "—";
+    elements.statModgroups.textContent = details.total_modifier_groups || "—";
+  }
+
+  function showLoading() {
+    elements.treeContainer.innerHTML = `
+      <div class="loading-state">
+        <div class="spinner"></div>
+        <p>Loading menu tree...</p>
+      </div>
+    `;
+  }
+
+  function showEmptyState(message) {
+    elements.treeContainer.innerHTML = `
+      <div class="loading-state">
+        <p style="color: #dc2626; font-weight: 600;">${escapeHtml(message)}</p>
+      </div>
+    `;
+  }
+
+  function showToast(message, type = "success") {
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    elements.toastContainer.appendChild(toast);
+
+    setTimeout(() => {
+      toast.style.opacity = "0";
+      setTimeout(() => toast.remove(), 250);
+    }, 3000);
+  }
+
+  function escapeHtml(str) {
+    return str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  // Bootstrap on page ready
+  document.addEventListener("DOMContentLoaded", init);
+})();

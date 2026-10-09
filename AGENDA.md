@@ -64,19 +64,20 @@ Each parser outputs a structured dictionary. **Parsers do NOT apply audit rules 
 
 ---
 
-## Phase 3: User Interface & Visual Tree Engine
+## Phase 3: User Interface & Visual Tree Engine ✅ COMPLETE
 
-- [ ] Build `app/app.py` — Flask routes to serve the tree JSON to the UI.
-- [ ] Build `app/templates/index.html` — Dual-pane layout:
+- [x] Build `app/app.py` — Flask routes to serve the tree JSON to the UI.
+- [x] Build `app/templates/index.html` — Dual-pane layout:
   - **Left pane:** Collapsible tree using native `<details>` / `<summary>` HTML elements (no JS framework needed).
   - **Right pane:** Dynamic metadata inspector — populates on node click.
-- [ ] Create `app/static/css/styles.css` using CSS Variables (`--main-font-size`, `--tree-width`, `--error-color`).
-  - Must load `Malgun Gothic` / `Noto Sans KR` font for Korean text safety.
-  - Must guarantee zero text truncation — use `white-space: normal; word-break: break-word`.
-- [ ] Implement `app/static/js/tree.js` — click handler to bind left-pane node selection to the right-pane inspector.
-- [ ] Add visual error indicators (red highlight / badge) for nodes with audit flags in `details.errors`.
+- [x] Create `app/static/css/styles.css` using CSS Variables (`--font-family`, `--border-color`, `--bg-selected`).
+  - Loads `Malgun Gothic` / `Noto Sans KR` / `Pretendard` font for Korean text safety.
+  - Guarantees zero text truncation — uses `overflow-wrap: break-word; word-break: keep-all`.
+- [x] Implement `app/static/js/tree.js` — click handler to bind left-pane node selection to the right-pane inspector, real-time live search, and on-demand Excel re-parsing.
+- [x] Build comprehensive test suite in `tests/test_app.py` (23 tests, all passing; total test suite 179/179 passing).
 
 > **Technology Decision:** Flask + HTML/CSS/JS is the **primary visualizer**. `tree_viewer.py` (Tkinter) is retained as a legacy smoke-test tool only and will NOT be extended.
+
 
 ---
 

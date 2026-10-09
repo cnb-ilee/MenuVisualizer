@@ -1,6 +1,6 @@
 # 🧪 Comprehensive Test Documentation & Verification Suite
 
-> Complete breakdown of all **156 automated test cases** implemented for the **POS Menu Audit Tool** across Phase 1 (Parsers & Schema) and Phase 2 (Universal Tree Converter & JSON Exporter).
+> Complete breakdown of all **179 automated test cases** implemented for the **POS Menu Audit Tool** across Phase 1 (Parsers & Schema), Phase 2 (Universal Tree Converter & JSON Exporter), and Phase 3 (Flask Web Dashboard & Dual-Pane UI).
 
 ---
 
@@ -13,7 +13,8 @@
 | [`tests/test_clover_parser.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_clover_parser.py) | Clover POS Multi-Sheet Extractor (`parsers/clover_parser.py`) | **19** | ✅ PASS | ~1.5s |
 | [`tests/test_kwick_parser.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_kwick_parser.py) | KwickPOS Multi-Sheet Extractor (`parsers/kwick_parser.py`) | **30** | ✅ PASS | ~0.8s |
 | [`tests/test_tree_converter.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_tree_converter.py) | 4-Tier Tree Hierarchy & JSON Exporter (`core/tree_converter.py`) | **43** | ✅ PASS | ~2.1s |
-| **TOTAL** | **Full Pipeline Verification** | **156** | **100% PASS** | **~4.6s** |
+| [`tests/test_app.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_app.py) | Flask Web Dashboard & REST API (`app/app.py`) | **23** | ✅ PASS | ~0.4s |
+| **TOTAL** | **Full Pipeline & Web UI Verification** | **179** | **100% PASS** | **~5.0s** |
 
 ---
 
@@ -32,7 +33,9 @@ From PowerShell with the virtual environment activated:
 .\.venv\Scripts\python tests\test_clover_parser.py    # Clover Excel parser & ffill (19 tests)
 .\.venv\Scripts\python tests\test_kwick_parser.py     # KwickPOS parser & HTML unescape (30 tests)
 .\.venv\Scripts\python tests\test_tree_converter.py   # Tree conversion & JSON export (43 tests)
+.\.venv\Scripts\python tests\test_app.py              # Flask Web UI & REST API routes (23 tests)
 ```
+
 
 ---
 
@@ -205,11 +208,46 @@ Verifies the construction of the 4-tier tree hierarchy, relational nesting, orph
   - Verifies modifier group contains **17 individual gimbap roll options**.
   - Verifies automatic export to **`exports/kwickpos_tree.json`**.
 
+### Suite 6: Flask Web Application & REST API (`tests/test_app.py` — 23 Tests)
+Verifies the Phase 3 web visualizer routes, dynamic POS loading, tree retrieval, and refresh endpoints.
+
+- **Dashboard Interface Route (6 tests):**
+  - Asserts `GET /` returns HTTP 200 OK.
+  - Confirms HTML contains the application brand header.
+  - Confirms HTML renders `#pos-select` POS switcher dropdown.
+  - Confirms HTML renders `#search-input` global search box.
+  - Confirms HTML renders `#tree-container` viewport.
+  - Confirms HTML renders `#inspector-content` inspector pane.
+- **Systems Registry API (4 tests):**
+  - Asserts `GET /api/pos-systems` returns HTTP 200 OK.
+  - Verifies JSON structure contains `systems` array.
+  - Confirms `'clover'` system is registered.
+  - Confirms `'kwickpos'` system is registered.
+- **Clover Tree Retrieval API (4 tests):**
+  - Asserts `GET /api/tree/clover` returns HTTP 200 OK.
+  - Verifies root node `id == 'root'`.
+  - Asserts tree contains **16 categories**.
+  - Asserts all **126 Clover items** are present in the response.
+- **KwickPOS Tree Retrieval API (4 tests):**
+  - Asserts `GET /api/tree/kwickpos` returns HTTP 200 OK.
+  - Verifies root node `id == 'root'`.
+  - Asserts tree contains **11 categories**.
+  - Asserts all **54 KwickPOS items** are present in the response.
+- **Error Handling (2 tests):**
+  - Asserts `GET /api/tree/unknown_pos_system` returns HTTP 404 Not Found.
+  - Verifies response body contains descriptive error message.
+- **Dynamic On-Demand Refresh API (3 tests):**
+  - Asserts `POST /api/refresh/kwickpos` returns HTTP 200 OK.
+  - Confirms response `success == True`.
+  - Verifies response returns freshly re-parsed tree with root node.
+
 ---
 
 ## 📈 Quality Assurance Checklist
-- [x] All 156 tests passing without warnings or errors.
+- [x] All 179 tests passing without warnings or errors.
 - [x] Zero hardcoded column crashes on diverse POS vendor layouts.
 - [x] Full preservation of Korean bilingual characters across all node tiers.
 - [x] Zero text truncation formatting enforced for UI compatibility.
 - [x] Automated JSON export to `exports/` verified and ready for Phase 3 web visualizer.
+- [x] Flask interactive web visualizer operational with dual-pane layout, live search, and on-demand refresh.
+
