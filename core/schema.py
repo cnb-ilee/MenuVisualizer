@@ -18,6 +18,7 @@ from typing import Any
 
 class NodeType(str, Enum):
     """All valid tree node type identifiers."""
+    ROOT = "root"
     CATEGORY = "category"
     ITEM = "item"
     MODIFIER_GROUP = "modifier_group"
@@ -95,7 +96,7 @@ def build_item_details(
         "errors": errors if errors is not None else [],
     }
     if extra:
-        details.update(extra)
+        details["extra_fields"] = extra
     return details
 
 

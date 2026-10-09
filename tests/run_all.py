@@ -1,7 +1,7 @@
 """
 tests/run_all.py
 =================
-Runs all Phase 1 and 1b test suites in sequence.
+Runs all test suites across Phase 1 and Phase 2.
 
 HOW TO RUN:
     .venv\\Scripts\\python tests\\run_all.py
@@ -20,6 +20,7 @@ from tests.test_schema           import run as run_schema
 from tests.test_column_detector  import run as run_detector
 from tests.test_clover_parser    import run as run_clover
 from tests.test_kwick_parser     import run as run_kwick
+from tests.test_tree_converter   import run as run_tree
 
 SEP = "=" * 60
 
@@ -27,7 +28,7 @@ SEP = "=" * 60
 def main():
     print()
     print(SEP)
-    print("  PHASE 1 & 1b -- FULL TEST SUITE")
+    print("  PHASE 1 & PHASE 2 -- FULL TEST SUITE")
     print(SEP)
     print()
 
@@ -40,6 +41,8 @@ def main():
     suite_results["Clover Parser   (parsers/clover_parser.py)"]   = run_clover()
     print()
     suite_results["KwickPOS Parser (parsers/kwick_parser.py)"]    = run_kwick()
+    print()
+    suite_results["Tree Converter  (core/tree_converter.py)"]     = run_tree()
 
     print()
     print(SEP)
@@ -53,7 +56,7 @@ def main():
             all_passed = False
     print(SEP)
     if all_passed:
-        print("  ALL SUITES PASSED -- System is healthy & future-proof")
+        print("  ALL SUITES PASSED -- System is healthy, hierarchical & ready for UI")
     else:
         print("  SOME SUITES FAILED -- review output above")
     print(SEP)

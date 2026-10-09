@@ -48,19 +48,19 @@ Each parser outputs a structured dictionary. **Parsers do NOT apply audit rules 
 
 ---
 
-## Phase 2: Tree Converter & Audit Engine
+## Phase 2: Tree Converter & Audit Engine (Tree Converter ✅ COMPLETE)
 
-- [ ] Create `core/tree_converter.py` — converts any POS intermediate dict into the unified JSON tree.
+- [x] Create `core/tree_converter.py` — converts any POS intermediate dict into the unified JSON tree.
   - Traversal order: Root → Category → Item → Modifier Group → Modifier.
   - POS-agnostic: works with any dict that follows the Stage 1 contract.
-- [ ] Create `core/audit_engine.py` — applies all audit rules **after** tree is built:
-  - **Rule 1 – Language Safety:** Flag if text contains Korean chars but font override not set.
-  - **Rule 2 – Price Outlier:** Flag item if `price > category_avg * 2.5` → `POTENTIAL_PRICE_ANOMALY`.
-  - **Rule 3 – Missing Printer Routing:** Flag item if `printers` is null/empty → `MISSING_PRINTER_ROUTING`.
-  - **Rule 4 – Missing Modifiers:** Flag item if name contains "Combo/Choice/Size" but no modifier groups → `POSSIBLE_MISSING_MODIFIERS`.
-- [ ] Add a **JSON export step**: converter writes the final tree to `exports/<system>_tree.json` before the UI reads it.
+  - Preserves extra fields from parsers in `details.extra_fields`.
+  - Automatic fallback placement for orphan/uncategorized items.
+- [x] Add a **JSON export step**: converter writes the final tree to `exports/<system>_tree.json` before the UI reads it.
+- [x] Create `core/audit_engine.py` — placeholder pass-through created; detailed audit rules deferred to a future phase per user preference.
+- [x] Build comprehensive test suite in `tests/test_tree_converter.py` (43 tests, all passing; total test suite 156/156 passing).
 
-> **Architecture Decision:** Audit rules must live in `audit_engine.py` — NOT inside the parsers. Parsers extract data only. This keeps parsers simple and makes the audit engine reusable for all POS systems.
+> **Architecture Decision:** Tree Converter is decoupled from the UI. The web visualizer in Phase 3 reads directly from `exports/<system>_tree.json`.
+
 
 ---
 
