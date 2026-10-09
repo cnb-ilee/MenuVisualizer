@@ -38,6 +38,8 @@
     statCategories: document.getElementById("stat-categories"),
     statItems: document.getElementById("stat-items"),
     statModgroups: document.getElementById("stat-modgroups"),
+    statAudit: document.getElementById("stat-audit"),
+    statKr: document.getElementById("stat-kr"),
     searchCount: document.getElementById("search-count"),
     searchMatches: document.getElementById("search-matches"),
     toastContainer: document.getElementById("toast-container"),
@@ -250,6 +252,24 @@
         summary.appendChild(printPill);
       }
 
+      // Korean Language Indicator Pill
+      if (node.details && node.details.has_korean) {
+        const krPill = document.createElement("span");
+        krPill.className = "node-kr-pill";
+        krPill.textContent = "KR";
+        krPill.title = "Korean language detected";
+        summary.appendChild(krPill);
+      }
+
+      // Audit Issues Pill
+      if (node.details && Array.isArray(node.details.errors) && node.details.errors.length > 0) {
+        const auditPill = document.createElement("span");
+        auditPill.className = "node-audit-pill";
+        auditPill.innerHTML = `⚠️ ${node.details.errors.length}`;
+        auditPill.title = `Audit issues: ${node.details.errors.join(", ")}`;
+        summary.appendChild(auditPill);
+      }
+
       // Summary Click -> Select node for inspection
       summary.addEventListener("click", (e) => {
         // Allow toggle via chevron click, but always select for inspection
@@ -293,6 +313,24 @@
         pricePill.className = "node-price-pill";
         pricePill.textContent = `+$${node.details.price.toFixed(2)}`;
         leaf.appendChild(pricePill);
+      }
+
+      // Korean Language Indicator Pill
+      if (node.details && node.details.has_korean) {
+        const krPill = document.createElement("span");
+        krPill.className = "node-kr-pill";
+        krPill.textContent = "KR";
+        krPill.title = "Korean language detected";
+        leaf.appendChild(krPill);
+      }
+
+      // Audit Issues Pill
+      if (node.details && Array.isArray(node.details.errors) && node.details.errors.length > 0) {
+        const auditPill = document.createElement("span");
+        auditPill.className = "node-audit-pill";
+        auditPill.innerHTML = `⚠️ ${node.details.errors.length}`;
+        auditPill.title = `Audit issues: ${node.details.errors.join(", ")}`;
+        leaf.appendChild(auditPill);
       }
 
       leaf.addEventListener("click", () => {
@@ -361,6 +399,44 @@
     const card = document.createElement("div");
     card.className = "inspector-card";
 
+    // 0. Audit & Integrity Diagnostics Section (if any errors present)
+    const errors = details.errors || [];
+    const warnings = details.audit_warnings || [];
+
+    if (errors.length > 0) {
+      const auditBox = document.createElement("div");
+      auditBox.className = "inspector-audit-box";
+      auditBox.innerHTML = `<h4>⚠️ Audit Warnings (${errors.length})</h4>`;
+
+      if (warnings.length > 0) {
+        warnings.forEach((w) => {
+          const sevClass = w.severity === "error" ? "sev-error" : "sev-warning";
+          const item = document.createElement("div");
+          item.className = "audit-warning-item";
+          item.innerHTML = `
+            <div class="audit-warning-header">
+              <span class="audit-warning-code">${escapeHtml(w.code)}</span>
+              <span class="audit-warning-sev ${sevClass}">${escapeHtml(w.severity)}</span>
+            </div>
+            <div class="audit-warning-msg">${escapeHtml(w.message)}</div>
+          `;
+          auditBox.appendChild(item);
+        });
+      } else {
+        errors.forEach((errCode) => {
+          const item = document.createElement("div");
+          item.className = "audit-warning-item";
+          item.innerHTML = `
+            <div class="audit-warning-header">
+              <span class="audit-warning-code">${escapeHtml(errCode)}</span>
+            </div>
+          `;
+          auditBox.appendChild(item);
+        });
+      }
+      card.appendChild(auditBox);
+    }
+
     // 1. Header Section
     const titleSection = document.createElement("div");
     titleSection.className = "inspector-title-section";
@@ -381,6 +457,11 @@
       const alt = document.createElement("div");
       alt.className = "inspector-alt-name";
       alt.textContent = `🇰🇷 Korean: ${node.alt_name}`;
+      titleSection.appendChild(alt);
+    } else if (details.has_korean) {
+      const alt = document.createElement("div");
+      alt.className = "inspector-alt-name";
+      alt.textContent = `🇰🇷 Contains Korean characters (UTF-8 preserved)`;
       titleSection.appendChild(alt);
     }
 
@@ -417,6 +498,37 @@
             <span class="inspector-value">${details.sku || "—"}</span>
           </div>
         `;
+
+        priceSection.appendChild(grid);
+
+        // Multi-Channel Revenue Vectors
+        if (details.pricing_vectors && details.base_price > 0) {
+          const pv = details.pricing_vectors;
+          const vectorsDiv = document.createElement("div");
+          vectorsDiv.innerHTML = `
+            <div style="font-size: 0.8rem; font-weight: 600; color: #475569; margin-top: 0.85rem; margin-bottom: 0.35rem;">
+              📊 Multi-Channel Revenue Projections
+            </div>
+            <div class="pricing-vectors-grid">
+              <div class="pricing-vector-card">
+                <div class="vector-channel-label">Cash (-4%)</div>
+                <div class="vector-channel-price">$${pv.cash.toFixed(2)}</div>
+                <div class="vector-channel-diff diff-discount">Dual-Pricing</div>
+              </div>
+              <div class="pricing-vector-card">
+                <div class="vector-channel-label">Online (+10%)</div>
+                <div class="vector-channel-price">$${pv.online.toFixed(2)}</div>
+                <div class="vector-channel-diff diff-markup">Direct Web/App</div>
+              </div>
+              <div class="pricing-vector-card">
+                <div class="vector-channel-label">Delivery (+25%)</div>
+                <div class="vector-channel-price">$${pv.delivery.toFixed(2)}</div>
+                <div class="vector-channel-diff diff-delivery">DoorDash/Uber</div>
+              </div>
+            </div>
+          `;
+          priceSection.appendChild(vectorsDiv);
+        }
       } else if (hasModPrice) {
         grid.innerHTML += `
           <div class="inspector-item">
@@ -432,9 +544,9 @@
             <span class="inspector-value">${details.max_qty !== null ? details.max_qty : "—"}</span>
           </div>
         `;
+        priceSection.appendChild(grid);
       }
 
-      priceSection.appendChild(grid);
       card.appendChild(priceSection);
     }
 
@@ -616,10 +728,21 @@
 
   function updateStatsBar(tree) {
     const details = tree.details || {};
+    const auditSummary = details.audit_summary || {};
     elements.statSystem.textContent = details.system || state.currentSystem || "POS";
     elements.statCategories.textContent = details.total_categories || (tree.children ? tree.children.length : 0);
-    elements.statItems.textContent = details.total_items || "—";
+    elements.statItems.textContent = details.total_items || (auditSummary.items_audited ?? "—");
     elements.statModgroups.textContent = details.total_modifier_groups || "—";
+
+    if (elements.statAudit) {
+      const issueCount = auditSummary.total_issues ?? 0;
+      elements.statAudit.textContent = issueCount > 0 ? `⚠️ ${issueCount} Issues` : "✅ 0 Issues";
+      elements.statAudit.style.color = issueCount > 0 ? "#dc2626" : "#059669";
+    }
+
+    if (elements.statKr) {
+      elements.statKr.textContent = auditSummary.korean_nodes_count ?? 0;
+    }
   }
 
   function showLoading() {

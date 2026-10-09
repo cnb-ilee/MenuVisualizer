@@ -21,6 +21,7 @@ from tests.test_column_detector  import run as run_detector
 from tests.test_clover_parser    import run as run_clover
 from tests.test_kwick_parser     import run as run_kwick
 from tests.test_tree_converter   import run as run_tree
+from tests.test_audit_engine     import run as run_audit
 from tests.test_app              import run as run_app
 
 SEP = "=" * 60
@@ -29,7 +30,7 @@ SEP = "=" * 60
 def main():
     print()
     print(SEP)
-    print("  PHASE 1, PHASE 2 & PHASE 3 -- FULL TEST SUITE")
+    print("  MENU VISUALIZER & AUDIT TOOL -- FULL TEST SUITE")
     print(SEP)
     print()
 
@@ -44,6 +45,8 @@ def main():
     suite_results["KwickPOS Parser (parsers/kwick_parser.py)"]    = run_kwick()
     print()
     suite_results["Tree Converter  (core/tree_converter.py)"]     = run_tree()
+    print()
+    suite_results["Audit Engine    (core/audit_engine.py)"]       = run_audit()
     print()
     suite_results["Flask Web App   (app/app.py)"]                 = run_app()
 

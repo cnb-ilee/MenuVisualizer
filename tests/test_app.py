@@ -80,6 +80,13 @@ def run():
     results.append(check("KwickPOS tree has children (categories)", len(kwick_tree.get("children", [])) >= 11))
     total_kwick_items = sum(len(cat["children"]) for cat in kwick_tree.get("children", []))
     results.append(check(f"KwickPOS tree contains all 54 items (got {total_kwick_items})", total_kwick_items == 54))
+    results.append(check("KwickPOS tree contains audit_summary", "audit_summary" in kwick_tree.get("details", {})))
+    priced_item = next(
+        item for cat in kwick_tree.get("children", [])
+        for item in cat.get("children", [])
+        if item.get("details", {}).get("base_price", 0) > 0
+    )
+    results.append(check("KwickPOS priced items contain pricing_vectors", "pricing_vectors" in priced_item.get("details", {})))
 
     # ── 5. Tree API: Non-existent POS ─────────────────────────────────
     print("\n-- Tree API: Error Handling (GET /api/tree/invalid) --")

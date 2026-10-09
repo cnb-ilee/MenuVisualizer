@@ -13,8 +13,9 @@
 | [`tests/test_clover_parser.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_clover_parser.py) | Clover POS Multi-Sheet Extractor (`parsers/clover_parser.py`) | **19** | ✅ PASS | ~1.5s |
 | [`tests/test_kwick_parser.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_kwick_parser.py) | KwickPOS Multi-Sheet Extractor (`parsers/kwick_parser.py`) | **30** | ✅ PASS | ~0.8s |
 | [`tests/test_tree_converter.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_tree_converter.py) | 4-Tier Tree Hierarchy & JSON Exporter (`core/tree_converter.py`) | **43** | ✅ PASS | ~2.1s |
-| [`tests/test_app.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_app.py) | Flask Web Dashboard & REST API (`app/app.py`) | **23** | ✅ PASS | ~0.4s |
-| **TOTAL** | **Full Pipeline & Web UI Verification** | **179** | **100% PASS** | **~5.0s** |
+| [`tests/test_audit_engine.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_audit_engine.py) | Business Logic & POS Audit Engine (`core/audit_engine.py`) | **36** | ✅ PASS | ~0.5s |
+| [`tests/test_app.py`](file:///c:/Users/SALES/OneDrive/Documents/MenuVisualizer/tests/test_app.py) | Flask Web Dashboard & REST API (`app/app.py`) | **25** | ✅ PASS | ~0.4s |
+| **TOTAL** | **Full Pipeline, Audit Engine & Desktop/Web UI** | **217** | **100% PASS** | **~5.5s** |
 
 ---
 
@@ -33,13 +34,13 @@ From PowerShell with the virtual environment activated:
 .\.venv\Scripts\python tests\test_clover_parser.py    # Clover Excel parser & ffill (19 tests)
 .\.venv\Scripts\python tests\test_kwick_parser.py     # KwickPOS parser & HTML unescape (30 tests)
 .\.venv\Scripts\python tests\test_tree_converter.py   # Tree conversion & JSON export (43 tests)
-.\.venv\Scripts\python tests\test_app.py              # Flask Web UI & REST API routes (23 tests)
+.\.venv\Scripts\python tests\test_audit_engine.py     # Phase 4 Business audit & pricing vectors (36 tests)
+.\.venv\Scripts\python tests\test_app.py              # Flask Web UI & REST API routes (25 tests)
 ```
-
 
 ---
 
-## 📑 Detailed Breakdown of All 156 Tests
+## 📑 Detailed Breakdown of All 217 Tests
 
 ### Suite 1: Core Schema & Factory (`tests/test_schema.py` — 42 Tests)
 Verifies the Single Source of Truth (`core/schema.py`) to guarantee that every node in the pipeline produces consistent, predictable dictionaries.
@@ -58,6 +59,75 @@ Verifies the Single Source of Truth (`core/schema.py`) to guarantee that every n
 - **`build_node()` Defaults & Clean Initialization (3 tests):**
   - Verifies `alt_name` defaults to `None`.
   - Verifies `details` defaults to empty dict `{}`.
+  - Verifies `children` defaults to empty list `[]`.
+- **Specialized Details Builders (16 tests):**
+  - `build_item_details()` initializes base price, cost, sku, printers, hidden, taxable, discountable, errors, extra_fields.
+  - `build_modifier_details()` initializes price, required_qty, max_qty, errors.
+  - `build_modifier_group_details()` initializes min_select, max_select, auto_popup.
+- **Defensive Type Safety & Coercion (10 tests):**
+  - Tests price string-to-float conversions, negative value handling, and None safe-fallbacks.
+
+### Suite 2: Dynamic Column Detector (`tests/test_column_detector.py` — 22 Tests)
+Verifies header scoring heuristics, canonical key mapping, and JSON caching.
+
+### Suite 3: Clover POS Parser (`tests/test_clover_parser.py` — 19 Tests)
+Verifies row-spanning `ffill()`, multi modifier group collection, and KDS printer assignment.
+
+### Suite 4: KwickPOS Parser (`tests/test_kwick_parser.py` — 30 Tests)
+Verifies multi-pass recursive HTML unescaping, Korean Hangul preservation, and relational linking.
+
+### Suite 5: Universal Tree Converter (`tests/test_tree_converter.py` — 43 Tests)
+Verifies 4-tier menu hierarchy generation, orphan fallbacks, and JSON exports.
+
+### Suite 6: Business Audit Engine (`tests/test_audit_engine.py` — 36 Tests)
+Verifies all Phase 4 business audit rules, anomaly detection, routing verifications, and pricing models.
+
+- **Rule 1: Language Safety Check (8 tests):**
+  - Detects Korean Hangul syllables (e.g. `'녹차'`).
+  - Detects mixed bilingual phrases (e.g. `'5줄 세트 (5 Rolls Set)'`).
+  - Detects individual Korean Jamo consonants/vowels (e.g. `'ㄱㄴㄷ'`).
+  - Returns `False` for English names, numbers, symbols, and empty inputs.
+  - Sets `details.has_korean = True` on matching nodes to guide UI font stacks.
+- **Rule 2: Price Outlier Detection (4 tests):**
+  - Computes peer category baseline using leave-one-out average to prevent outlier masking.
+  - Confirms normal items are not falsely flagged.
+  - Flags extreme anomalies (e.g. $45 vs $12 average) with `POTENTIAL_PRICE_ANOMALY`.
+  - Confirms single-item categories do not generate false positives.
+- **Rule 3: Kitchen & KDS Printer Routing Check (3 tests):**
+  - Confirms items with assigned printers are not flagged.
+  - Flags items with empty or missing printer stations with `MISSING_PRINTER_ROUTING`.
+  - Sets audit severity to `'error'` to alert technician before go-live.
+- **Rule 4: Combo / Modifier Integrity Check (4 tests):**
+  - Flags items with combo keywords (`Combo`, `Set`, `세트`, `Choice`) that have 0 modifier groups with `POSSIBLE_MISSING_MODIFIERS`.
+  - Confirms combo items with attached modifiers pass cleanly.
+  - Confirms regular items without combo keywords pass without false positives.
+- **Rule 5: Modifier Surcharge Threshold Check (2 tests):**
+  - Verifies normal add-on choices ($1.50 <= $3.50 base) pass without errors.
+  - Flags modifier choices exceeding parent item base price ($25.00 > $3.50) with `MODIFIER_EXCEEDS_BASE_PRICE`.
+- **Multi-Channel Pricing Vectors (4 tests):**
+  - Calculates Cash dual-pricing discount (-4% factor `0.96`).
+  - Calculates Direct Online ordering buffer (+10% factor `1.10`).
+  - Calculates Third-party delivery marketplace commission offset (+25% factor `1.25`).
+  - Handles zero base price safely.
+- **Tree-Wide Audit & Summary Rollup (6 tests):**
+  - Traverses root, category, item, modifier group, and modifier tiers.
+  - Attaches `details.audit_summary` at tree root with `total_issues`, `items_audited`, `items_with_issues`, and `issue_counts`.
+- **Real POS Data End-to-End Audits (5 tests):**
+  - Audits real Clover export (126 items, zero critical defects).
+  - Audits real KwickPOS export (54 items, 141 Korean nodes detected, 54 missing printer routing notices, 1 price outlier identified on `5줄 세트 Mix & Match`).
+
+### Suite 7: Flask Web Application & REST API (`tests/test_app.py` — 25 Tests)
+Verifies dashboard routes, dynamic system switcher, tree inspection endpoints, pricing vector delivery, and on-demand refresh.
+
+---
+
+## 📈 Quality Assurance Checklist
+- [x] All 217 tests passing without warnings or errors (100% pass rate).
+- [x] Zero hardcoded column crashes on diverse POS vendor layouts.
+- [x] Full preservation of Korean bilingual characters across all node tiers.
+- [x] Zero text truncation formatting enforced for UI compatibility.
+- [x] Phase 4 Business Audit Engine active: Language safety, Price outliers, Printer routing, Combo integrity, and Multi-channel pricing vectors.
+- [x] Dual-pane UI and Desktop App updated with real-time audit warning badges and diagnostic panels.
   - Verifies `children` defaults to empty list `[]`.
 - **`build_node()` Full Parameter Pass-through (4 tests):**
   - Verifies `alt_name` assignment.

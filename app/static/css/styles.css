@@ -426,6 +426,147 @@ details[open] > summary > .tree-chevron {
   flex-shrink: 0;
 }
 
+/* Audit Warning Pill in Tree */
+.node-audit-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #991b1b;
+  background: #fee2e2;
+  border: 1px solid #f87171;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+/* Bilingual Korean Indicator Pill */
+.node-kr-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #1e40af;
+  background: #dbeafe;
+  border: 1px solid #93c5fd;
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+/* Audit Warnings in Inspector */
+.inspector-audit-box {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  border-left: 4px solid #e11d48;
+  border-radius: 6px;
+  padding: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.inspector-audit-box h4 {
+  color: #9f1239;
+  margin: 0 0 0.5rem 0;
+  font-size: 0.88rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.audit-warning-item {
+  background: #ffffff;
+  border: 1px solid #ffe4e6;
+  border-radius: 4px;
+  padding: 0.5rem 0.65rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.8rem;
+}
+
+.audit-warning-item:last-child {
+  margin-bottom: 0;
+}
+
+.audit-warning-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.2rem;
+}
+
+.audit-warning-code {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.75rem;
+  color: #be123c;
+}
+
+.audit-warning-sev {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+}
+
+.audit-warning-sev.sev-error {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.audit-warning-sev.sev-warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.audit-warning-msg {
+  color: #334155;
+  line-height: 1.35;
+}
+
+/* Multi-Channel Pricing Vectors Grid */
+.pricing-vectors-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.pricing-vector-card {
+  background: #f8fafc;
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  padding: 0.6rem;
+  text-align: center;
+  transition: border-color 0.15s;
+}
+
+.pricing-vector-card:hover {
+  border-color: var(--primary);
+}
+
+.vector-channel-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  margin-bottom: 0.25rem;
+}
+
+.vector-channel-price {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.vector-channel-diff {
+  font-size: 0.7rem;
+  font-weight: 600;
+  margin-top: 0.15rem;
+}
+
+.diff-discount { color: #059669; }
+.diff-markup { color: #d97706; }
+.diff-delivery { color: #dc2626; }
+
 /* Leaf Nodes (Modifiers with no children) */
 .tree-leaf {
   padding: 0.3rem 0.5rem;
