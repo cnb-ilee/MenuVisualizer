@@ -1,7 +1,7 @@
 """
 tests/run_all.py
 =================
-Runs all Phase 1 test suites in sequence.
+Runs all Phase 1 and 1b test suites in sequence.
 
 HOW TO RUN:
     .venv\\Scripts\\python tests\\run_all.py
@@ -16,9 +16,10 @@ import os
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from tests.test_schema         import run as run_schema
-from tests.test_clover_parser  import run as run_clover
-from tests.test_kwick_parser   import run as run_kwick
+from tests.test_schema           import run as run_schema
+from tests.test_column_detector  import run as run_detector
+from tests.test_clover_parser    import run as run_clover
+from tests.test_kwick_parser     import run as run_kwick
 
 SEP = "=" * 60
 
@@ -26,17 +27,19 @@ SEP = "=" * 60
 def main():
     print()
     print(SEP)
-    print("  PHASE 1 -- FULL TEST SUITE")
+    print("  PHASE 1 & 1b -- FULL TEST SUITE")
     print(SEP)
     print()
 
     suite_results = {}
 
-    suite_results["Schema          (core/schema.py)"]           = run_schema()
+    suite_results["Schema          (core/schema.py)"]             = run_schema()
     print()
-    suite_results["Clover Parser   (parsers/clover_parser.py)"] = run_clover()
+    suite_results["Column Detector (parsers/column_detector.py)"] = run_detector()
     print()
-    suite_results["KwickPOS Parser (parsers/kwick_parser.py)"]  = run_kwick()
+    suite_results["Clover Parser   (parsers/clover_parser.py)"]   = run_clover()
+    print()
+    suite_results["KwickPOS Parser (parsers/kwick_parser.py)"]    = run_kwick()
 
     print()
     print(SEP)
@@ -50,7 +53,7 @@ def main():
             all_passed = False
     print(SEP)
     if all_passed:
-        print("  ALL SUITES PASSED -- Phase 1 is healthy")
+        print("  ALL SUITES PASSED -- System is healthy & future-proof")
     else:
         print("  SOME SUITES FAILED -- review output above")
     print(SEP)

@@ -17,6 +17,13 @@
   - Includes `clean_kwick_text(s)` — iterative `html.unescape()` + whitespace normalization.
   - Preserves bilingual names (e.g., `세트 Set`) in `name`; Korean-only in `alt_name`.
 
+### 1b+. Dynamic Detection & Future-Proofing ✅ COMPLETE
+- [x] Create `parsers/column_detector.py` — generic keyword-scoring engine for dynamic column and sheet name detection.
+- [x] Add auto-detection & fallback resolution to `CloverParser` and `KwickPOSParser`.
+- [x] Add config persistence (`configs/<system>_column_map.json`) to cache resolved mappings and allow manual overrides.
+- [x] Capture unmatched columns in `details.extra_fields` to prevent data loss when new columns appear.
+- [x] Build comprehensive test suite in `tests/test_column_detector.py` (22 tests, all passing; total test suite 113/113 passing).
+
 
 ### 1c. Intermediate Dictionary Format
 Each parser outputs a structured dictionary. **Parsers do NOT apply audit rules — that happens in Stage 2.**

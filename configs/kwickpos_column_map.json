@@ -1,0 +1,53 @@
+{
+  "sheets": {
+    "categories": "Category",
+    "items": "Items",
+    "modifiers": "Global Modifiers"
+  },
+  "columns": {
+    "categories": {
+      "id": "KwickPOS-ID",
+      "name": "Category Name",
+      "alt_name": "Category Alt Name",
+      "menu_name": "Menu Name",
+      "menu_alt_name": "Menu Alt Name"
+    },
+    "items": {
+      "id": "KwickPOS-ID",
+      "category": "Category Name",
+      "name": "Item Name",
+      "alt_name": "Item Alt Name",
+      "sku": "Short Name",
+      "description": "Description",
+      "price": "Price",
+      "cost": "Cost",
+      "quantity": "Quantity",
+      "taxable": "Taxable",
+      "discountable": "Discountable",
+      "modifier_groups": "Modifier Groups"
+    },
+    "modifiers": {
+      "id": "KwickPOS-ID",
+      "group_id": "Group ID",
+      "group_name": "Group Name",
+      "group_alt_name": "Group Alt Name",
+      "min": "Min",
+      "max": "Max",
+      "modifier_name": "Modifier Name",
+      "modifier_alt_name": "Modifier Alt Name",
+      "price": "Price",
+      "quantity": "Quantity"
+    }
+  },
+  "unmatched_columns": {
+    "categories": [],
+    "items": [
+      "Vendor Name",
+      "Unit"
+    ],
+    "modifiers": []
+  },
+  "warnings": [],
+  "system": "KwickPOS",
+  "updated_at": "2026-10-09T09:54:26.076948"
+}
