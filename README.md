@@ -62,6 +62,7 @@ The result is a tool that replaces hours of manual spreadsheet review with a fas
 
 - **100% Free & Local** — No cloud services, no subscriptions. Runs entirely on your Windows machine using Python and a browser.
 - **Multi-POS Support** — Each POS system has its own dedicated parser. Adding a new POS system only requires writing a new parser class; nothing else changes.
+- **Future-Proof Dynamic Detection** — Rather than relying on hardcoded sheet or column names, the system dynamically introspects the incoming Excel workbook using keyword scoring. If a POS vendor renames a column or adds new fields, the parser automatically adapts, caches the mapping in `configs/`, and captures unexpected columns into `details.extra_fields` without data loss.
 - **Bilingual Support** — Korean and English text is preserved exactly as exported. The visualizer uses `Noto Sans KR` / `Malgun Gothic` to ensure Korean characters render correctly and never get clipped or truncated.
 - **Zero-Truncation Tree** — Every node label wraps naturally. No text is ever cut off regardless of how long the name is.
 - **Automated Audit Engine** — After parsing, the system automatically checks every item for common setup errors and attaches error flags directly to the affected nodes.
@@ -109,17 +110,30 @@ A local Flask web application reads the JSON from `exports/` and renders the dua
 ```
 MenuVisualizer/
 │
+├── configs/                        # Auto-detected column & sheet mappings (JSON)
+│   ├── clover_column_map.json      # Cached Clover column/sheet mappings & extras
+│   └── kwickpos_column_map.json    # Cached KwickPOS column/sheet mappings & extras
+│
 ├── parsers/                        # Stage 1: POS-specific Excel parsers
 │   ├── __init__.py
-│   ├── base_parser.py              # Abstract base class — contract all parsers must follow
-│   ├── clover_parser.py            # Clover POS parser (row-spanning + multi-sheet)
-│   └── kwick_parser.py             # KwickPOS parser (bilingual + HTML entity cleanup)
+│   ├── base_parser.py              # Abstract base class with config & detection helpers
+│   ├── column_detector.py          # Keyword-scoring engine for dynamic column/sheet detection
+│   ├── clover_parser.py            # Clover POS parser (dynamic detection + row-spanning)
+│   └── kwick_parser.py             # KwickPOS parser (dynamic detection + bilingual/HTML unescape)
 │
 ├── core/                           # Stage 2: Tree conversion and audit logic
 │   ├── __init__.py
 │   ├── schema.py                   # NodeType enum, build_node() factory, schema contract
 │   ├── tree_converter.py           # Converts intermediate dict → unified JSON tree (Phase 2)
 │   └── audit_engine.py             # Audit rules engine — runs after tree is built (Phase 2)
+│
+├── tests/                          # Automated test suites (113 tests, all passing)
+│   ├── __init__.py
+│   ├── run_all.py                  # Master test runner
+│   ├── test_schema.py              # Tests for core/schema.py
+│   ├── test_column_detector.py     # Tests for column_detector & config persistence
+│   ├── test_clover_parser.py       # Tests for CloverParser
+│   └── test_kwick_parser.py        # Tests for KwickPOSParser
 │
 ├── app/                            # Stage 3: Flask web visualizer (Phase 3)
 │   ├── app.py                      # Flask routes
@@ -142,6 +156,7 @@ MenuVisualizer/
 ├── AGENDA.md                       # Detailed development phase checklist
 ├── AGENT.md                        # AI agent workflow blueprint and audit rule spec
 └── TODO.md                         # Per-module task list
+
 ```
 
 ---
