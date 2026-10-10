@@ -410,6 +410,41 @@
     });
   }
 
+  function createPricePill(node) {
+    if (!node || !node.details) return null;
+
+    // 1. For Item nodes: print base price if it exists (> 0). If it does not, do not print it.
+    if (typeof node.details.base_price === "number" && node.details.base_price > 0) {
+      const pricePill = document.createElement("span");
+      pricePill.className = "node-price-pill";
+      pricePill.textContent = `$${node.details.base_price.toFixed(2)}`;
+      pricePill.title = `Base Price: $${node.details.base_price.toFixed(2)}`;
+      return pricePill;
+    }
+
+    // 2. For Modifier nodes: print modifier choice price if it exists (> 0). If it does not, do not print it.
+    if (typeof node.details.price === "number" && node.details.price > 0) {
+      const pricePill = document.createElement("span");
+      pricePill.className = "node-price-pill node-mod-price-pill";
+      pricePill.textContent = `+$${node.details.price.toFixed(2)}`;
+      pricePill.title = `Option Price: +$${node.details.price.toFixed(2)}`;
+      return pricePill;
+    }
+
+    return null;
+  }
+
+  function createPrinterPill(node) {
+    if (!node || !node.details || !Array.isArray(node.details.printers) || node.details.printers.length === 0) {
+      return null;
+    }
+    const printPill = document.createElement("span");
+    printPill.className = "node-printer-pill";
+    printPill.textContent = `🖨️ ${node.details.printers.join(", ")}`;
+    printPill.title = `Printers: ${node.details.printers.join(", ")}`;
+    return printPill;
+  }
+
   function createTreeNodeElement(node, tierType) {
     const hasChildren = node.children && node.children.length > 0;
     const wrapper = document.createElement("div");
@@ -418,6 +453,9 @@
     wrapper.dataset.nodeType = node.type || tierType;
     wrapper.dataset.nodeName = (node.name || "").toLowerCase();
     wrapper.dataset.nodeAlt = (node.alt_name || "").toLowerCase();
+
+    const pricePill = createPricePill(node);
+    const printerPill = createPrinterPill(node);
 
     if (hasChildren) {
       const details = document.createElement("details");
@@ -448,20 +486,14 @@
       summary.appendChild(badge);
       summary.appendChild(label);
 
-      // Price pill for Items
-      if (node.details && typeof node.details.base_price === "number" && node.details.base_price > 0) {
-        const pricePill = document.createElement("span");
-        pricePill.className = "node-price-pill";
-        pricePill.textContent = `$${node.details.base_price.toFixed(2)}`;
+      // Price pill: prints base price if it exists
+      if (pricePill) {
         summary.appendChild(pricePill);
       }
 
-      // Printer pills for Items
-      if (node.details && Array.isArray(node.details.printers) && node.details.printers.length > 0) {
-        const printPill = document.createElement("span");
-        printPill.className = "node-printer-pill";
-        printPill.textContent = `🖨️ ${node.details.printers.join(", ")}`;
-        summary.appendChild(printPill);
+      // Printer pills for Items (if any configured)
+      if (printerPill) {
+        summary.appendChild(printerPill);
       }
 
       // Korean Language Indicator Pill
@@ -499,7 +531,7 @@
 
       wrapper.appendChild(details);
     } else {
-      // Leaf Node (e.g., individual modifier choice)
+      // Leaf Node (e.g., standalone item without modifiers, or modifier choice)
       const leaf = document.createElement("div");
       leaf.className = "tree-leaf";
 
@@ -519,12 +551,14 @@
       leaf.appendChild(badge);
       leaf.appendChild(label);
 
-      // Modifier Price (if > 0)
-      if (node.details && typeof node.details.price === "number" && node.details.price > 0) {
-        const pricePill = document.createElement("span");
-        pricePill.className = "node-price-pill";
-        pricePill.textContent = `+$${node.details.price.toFixed(2)}`;
+      // Price pill: prints base price for standalone items or option price for modifiers (if it exists)
+      if (pricePill) {
         leaf.appendChild(pricePill);
+      }
+
+      // Printer pills for standalone items (if any configured)
+      if (printerPill) {
+        leaf.appendChild(printerPill);
       }
 
       // Korean Language Indicator Pill
@@ -684,10 +718,12 @@
     card.appendChild(titleSection);
 
     // 2. Pricing & Financials (for Items & Modifiers)
-    const hasItemPrice = typeof details.base_price === "number";
-    const hasModPrice = typeof details.price === "number";
+    const isItem = node.type === "item";
+    const isMod = node.type === "modifier";
+    const hasBasePrice = typeof details.base_price === "number" && details.base_price > 0;
+    const hasChoicePrice = typeof details.price === "number" && details.price > 0;
 
-    if (hasItemPrice || hasModPrice) {
+    if (isItem || isMod || hasBasePrice || hasChoicePrice) {
       const priceSection = document.createElement("div");
       priceSection.className = "inspector-section";
       priceSection.innerHTML = `<h4>💰 Pricing & Financials</h4>`;
@@ -695,15 +731,19 @@
       const grid = document.createElement("div");
       grid.className = "inspector-grid";
 
-      if (hasItemPrice) {
+      if (isItem || typeof details.base_price === "number") {
+        const basePriceVal = hasBasePrice
+          ? `<span class="inspector-value highlight-price">$${details.base_price.toFixed(2)}</span>`
+          : `<span class="inspector-value" style="color: #64748b; font-style: italic;">None (Open Price / Options)</span>`;
+
         grid.innerHTML += `
           <div class="inspector-item">
             <span class="inspector-label">Base Retail Price</span>
-            <span class="inspector-value highlight-price">$${details.base_price.toFixed(2)}</span>
+            ${basePriceVal}
           </div>
           <div class="inspector-item">
             <span class="inspector-label">Cost of Goods</span>
-            <span class="inspector-value">$${(details.cost || 0).toFixed(2)}</span>
+            <span class="inspector-value">${typeof details.cost === "number" && details.cost > 0 ? `$${details.cost.toFixed(2)}` : "—"}</span>
           </div>
           <div class="inspector-item">
             <span class="inspector-label">SKU / Barcode</span>
@@ -713,8 +753,8 @@
 
         priceSection.appendChild(grid);
 
-        // Multi-Channel Revenue Vectors
-        if (details.pricing_vectors && details.base_price > 0) {
+        // Multi-Channel Revenue Vectors: only when base_price exists and is > 0
+        if (details.pricing_vectors && hasBasePrice) {
           const pv = details.pricing_vectors;
           const vectorsDiv = document.createElement("div");
           vectorsDiv.innerHTML = `
@@ -741,19 +781,23 @@
           `;
           priceSection.appendChild(vectorsDiv);
         }
-      } else if (hasModPrice) {
+      } else if (isMod || typeof details.price === "number") {
+        const modPriceVal = hasChoicePrice
+          ? `<span class="inspector-value highlight-price">+$${details.price.toFixed(2)}</span>`
+          : `<span class="inspector-value" style="color: #64748b; font-style: italic;">$0.00 (Included)</span>`;
+
         grid.innerHTML += `
           <div class="inspector-item">
             <span class="inspector-label">Choice Price</span>
-            <span class="inspector-value highlight-price">$${details.price.toFixed(2)}</span>
+            ${modPriceVal}
           </div>
           <div class="inspector-item">
             <span class="inspector-label">Required Quantity</span>
-            <span class="inspector-value">${details.required_qty !== null ? details.required_qty : "—"}</span>
+            <span class="inspector-value">${details.required_qty !== null && details.required_qty !== undefined ? details.required_qty : "—"}</span>
           </div>
           <div class="inspector-item">
             <span class="inspector-label">Max Quantity</span>
-            <span class="inspector-value">${details.max_qty !== null ? details.max_qty : "—"}</span>
+            <span class="inspector-value">${details.max_qty !== null && details.max_qty !== undefined ? details.max_qty : "—"}</span>
           </div>
         `;
         priceSection.appendChild(grid);

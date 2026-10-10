@@ -582,6 +582,11 @@ details[open] > summary > .tree-chevron {
   flex-shrink: 0;
 }
 
+.node-mod-price-pill {
+  color: #0369a1;
+  background: #e0f2fe;
+}
+
 .node-printer-pill {
   font-size: 0.75rem;
   font-weight: 600;
