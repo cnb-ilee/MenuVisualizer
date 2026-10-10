@@ -34,7 +34,7 @@
   --color-root: #475569;
   --color-category: #4f46e5;
   --color-item: #059669;
-  --color-modgroup: #d97706;
+  --color-modgroup: #b45309;
   --color-modifier: #0284c7;
 
   /* Typography */
@@ -493,7 +493,11 @@ body {
 .badge-root { background-color: var(--color-root); }
 .badge-category { background-color: var(--color-category); }
 .badge-item { background-color: var(--color-item); }
-.badge-modgroup { background-color: var(--color-modgroup); }
+.badge-modgroup,
+.badge-modifier_group {
+  background-color: var(--color-modgroup);
+  color: #ffffff;
+}
 .badge-modifier { background-color: var(--color-modifier); }
 
 /* Left Pane Tree Viewport */

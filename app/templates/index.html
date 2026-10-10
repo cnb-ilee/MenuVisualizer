@@ -45,10 +45,16 @@
           <button id="btn-clear-search" class="btn-icon" title="Clear search" style="display: none;">✕</button>
         </div>
 
-        <!-- Tree Expansion Toggles -->
+        <!-- Tree Expansion Controls -->
         <div class="control-group action-group">
-          <button id="btn-expand-all" class="btn btn-outline" title="Expand all tree branches">
-            ➕ Expand All
+          <label for="expand-depth-select">Expand to:</label>
+          <select id="expand-depth-select" class="dropdown" title="Choose how deep to expand (Items, Groups, or Choices)">
+            <option value="item">Up to Item</option>
+            <option value="modifier_group">Up to Group</option>
+            <option value="all" selected>Up to Choice (All)</option>
+          </select>
+          <button id="btn-expand-all" class="btn btn-outline" title="Expand tree to selected depth">
+            ➕ Expand
           </button>
           <button id="btn-collapse-all" class="btn btn-outline" title="Collapse all tree branches">
             ➖ Collapse All

@@ -41,6 +41,7 @@
     appContainer: document.getElementById("app-container"),
     searchInput: document.getElementById("search-input"),
     btnClearSearch: document.getElementById("btn-clear-search"),
+    expandDepthSelect: document.getElementById("expand-depth-select"),
     btnExpandAll: document.getElementById("btn-expand-all"),
     btnCollapseAll: document.getElementById("btn-collapse-all"),
     treeContainer: document.getElementById("tree-container"),
@@ -106,12 +107,19 @@
       elements.searchInput.focus();
     });
 
+    if (elements.expandDepthSelect) {
+      elements.expandDepthSelect.addEventListener("change", (e) => {
+        expandToLevel(e.target.value);
+      });
+    }
+
     elements.btnExpandAll.addEventListener("click", () => {
-      toggleAllDetails(true);
+      const level = elements.expandDepthSelect ? elements.expandDepthSelect.value : "all";
+      expandToLevel(level);
     });
 
     elements.btnCollapseAll.addEventListener("click", () => {
-      toggleAllDetails(false);
+      expandToLevel("collapse");
     });
   }
 
@@ -602,6 +610,8 @@
         badge.textContent = "Item";
         break;
       case "modifier_group":
+      case "modgroup":
+        badge.className = "badge badge-modifier_group badge-modgroup";
         badge.textContent = "Group";
         break;
       case "modifier":
@@ -985,11 +995,37 @@
   // 6. UI Helpers (Expand/Collapse All, Toasts, Stats)
   // ------------------------------------------------------------------
 
-  function toggleAllDetails(openState) {
-    const allDetails = elements.treeContainer.querySelectorAll("details");
-    allDetails.forEach((d) => {
-      d.open = openState;
+  function expandToLevel(level) {
+    if (level === "collapse" || level === false) {
+      elements.treeContainer.querySelectorAll("details").forEach((d) => {
+        d.open = false;
+      });
+      return;
+    }
+
+    // 1. Level 1: Categories (open for all expansion levels: item, modifier_group, all)
+    const categoryDetails = elements.treeContainer.querySelectorAll('.tree-node[data-node-type="category"] > details');
+    categoryDetails.forEach((d) => {
+      d.open = true;
     });
+
+    // 2. Level 2: Items (open for modifier_group and all, closed for item)
+    const itemDetails = elements.treeContainer.querySelectorAll('.tree-node[data-node-type="item"] > details');
+    const openItems = (level === "modifier_group" || level === "all" || level === true);
+    itemDetails.forEach((d) => {
+      d.open = openItems;
+    });
+
+    // 3. Level 3: Modifier Groups (open only for all / true, closed for modifier_group and item)
+    const groupDetails = elements.treeContainer.querySelectorAll('.tree-node[data-node-type="modifier_group"] > details');
+    const openGroups = (level === "all" || level === true);
+    groupDetails.forEach((d) => {
+      d.open = openGroups;
+    });
+  }
+
+  function toggleAllDetails(openState) {
+    expandToLevel(openState ? "all" : "collapse");
   }
 
   function updateStatsBar(tree) {

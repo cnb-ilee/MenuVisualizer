@@ -47,6 +47,7 @@ def run():
     results.append(check("HTML contains application title", "POS Menu Visualizer" in html_text))
     results.append(check("HTML contains pos-select dropdown", "id=\"pos-select\"" in html_text))
     results.append(check("HTML contains search input", "id=\"search-input\"" in html_text))
+    results.append(check("HTML contains expand depth dropdown", "id=\"expand-depth-select\"" in html_text))
     results.append(check("HTML contains tree container", "id=\"tree-container\"" in html_text))
     results.append(check("HTML contains inspector pane", "id=\"inspector-content\"" in html_text))
 
