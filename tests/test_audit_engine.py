@@ -112,6 +112,11 @@ def run():
     results.append(check("Item with empty printers is flagged MISSING_PRINTER_ROUTING", "MISSING_PRINTER_ROUTING" in unrouted_item["details"]["errors"]))
     results.append(check("Missing printer routing has severity 'error'", any(w.get("code") == "MISSING_PRINTER_ROUTING" and w.get("severity") == "error" for w in unrouted_item["details"].get("audit_warnings", []))))
 
+    # Suppressed printer check (e.g. for KwickPOS where printers are not in export)
+    unrouted_kwick = build_node("i_kwick_unrouted", "Ramen", NodeType.ITEM, details=build_item_details(base_price=8.0, printers=[]))
+    audit_item_node(unrouted_kwick, check_printers=False)
+    results.append(check("Item with check_printers=False is NOT flagged MISSING_PRINTER_ROUTING", "MISSING_PRINTER_ROUTING" not in unrouted_kwick["details"]["errors"]))
+
     # ── 4. Combo / Modifier Integrity Check ───────────────────────────
     print("\n-- Rule 4: Combo / Modifier Integrity Check --")
 
@@ -192,7 +197,21 @@ def run():
 
     results.append(check("Real Clover tree has audit_summary", bool(clover_summary)))
     results.append(check("Clover items audited == 126", clover_summary.get("items_audited") == 126, f"got {clover_summary.get('items_audited')}"))
+    results.append(check("Clover export (all 126 items routed) has 0 missing printer issues", clover_summary.get("issue_counts", {}).get("MISSING_PRINTER_ROUTING", 0) == 0))
     print(f"         Clover audit findings: {clover_summary.get('issue_counts', {})}")
+
+    # Verify that a Clover tree with an unrouted item DOES flag MISSING_PRINTER_ROUTING
+    clover_unrouted_tree = build_node(
+        "clover_test_root", "Clover Test Menu", NodeType.ROOT,
+        details={"system": "Clover"},
+        children=[
+            build_node("cat1", "Beverages", NodeType.CATEGORY, children=[
+                build_node("it1", "Latte", NodeType.ITEM, details=build_item_details(base_price=4.50, printers=[])),
+            ])
+        ]
+    )
+    clover_test_summary = run_audit(clover_unrouted_tree).get("details", {}).get("audit_summary", {})
+    results.append(check("Clover tree flags MISSING_PRINTER_ROUTING when items lack routing", "MISSING_PRINTER_ROUTING" in clover_test_summary.get("issue_counts", {})))
 
     kwick_raw = KwickPOSParser().parse("Kwick_POS_Export.xlsx")
     kwick_tree = convert_to_tree(kwick_raw, auto_export=False)
@@ -201,6 +220,7 @@ def run():
     results.append(check("Real KwickPOS tree has audit_summary", bool(kwick_summary)))
     results.append(check("KwickPOS items audited == 54", kwick_summary.get("items_audited") == 54, f"got {kwick_summary.get('items_audited')}"))
     results.append(check("KwickPOS Korean nodes detected > 40", kwick_summary.get("korean_nodes_count", 0) > 40, f"got {kwick_summary.get('korean_nodes_count')}"))
+    results.append(check("KwickPOS suppresses false-positive MISSING_PRINTER_ROUTING", "MISSING_PRINTER_ROUTING" not in kwick_summary.get("issue_counts", {})))
     print(f"         KwickPOS Korean nodes: {kwick_summary.get('korean_nodes_count')}, issues: {kwick_summary.get('issue_counts', {})}")
 
     # Summary

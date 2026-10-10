@@ -769,11 +769,21 @@
       routingSection.innerHTML = `<h4>🖨️ Kitchen & Hardware Routing</h4>`;
 
       const printers = details.printers || [];
+      const currentSys = (state.currentSystem || (state.treeData && state.treeData.details && state.treeData.details.system) || "").toLowerCase();
+      const isKwick = currentSys.includes("kwick");
+
       if (printers.length > 0) {
         routingSection.innerHTML += `
           <div class="inspector-item">
             <span class="inspector-label">Routing Stations</span>
             <span class="inspector-value">${printers.map(p => `<span class="node-printer-pill">🖨️ ${p}</span>`).join(" ")}</span>
+          </div>
+        `;
+      } else if (isKwick) {
+        routingSection.innerHTML += `
+          <div class="inspector-item">
+            <span class="inspector-label">Routing Status</span>
+            <span class="inspector-value" style="color: #64748b; font-style: italic;">ℹ️ Hardware stations not included in KwickPOS export</span>
           </div>
         `;
       } else {

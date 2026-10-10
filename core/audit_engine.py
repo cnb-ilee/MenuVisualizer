@@ -201,10 +201,10 @@ def audit_category_price_outliers(category_node: dict[str, Any]) -> None:
                     )
 
 
-def audit_item_node(item_node: dict[str, Any]) -> None:
+def audit_item_node(item_node: dict[str, Any], check_printers: bool = True) -> None:
     """
     Audit an individual Item node across multiple rules:
-    - Rule 3: Kitchen & KDS Printer Routing Check
+    - Rule 3: Kitchen & KDS Printer Routing Check (skipped if check_printers is False)
     - Rule 4: Combo / Modifier Integrity Check
     - Multi-Channel Pricing Vectors computation
     - Rule 5: Modifier Surcharge Threshold Check (on children)
@@ -219,18 +219,20 @@ def audit_item_node(item_node: dict[str, Any]) -> None:
         details["pricing_vectors"] = calculate_pricing_vectors(base_price)
 
     # 2. Rule 3: Kitchen & KDS Printer Routing Check
-    # Items with no printers assigned cannot route tickets to order preparation
-    printers = details.get("printers", [])
-    if not printers or len(printers) == 0:
-        add_audit_issue(
-            node=item_node,
-            code="MISSING_PRINTER_ROUTING",
-            message=(
-                f"No kitchen printers or KDS routing stations configured for '{item_name}'. "
-                "Orders placed on POS will not print or display in the kitchen."
-            ),
-            severity="error",
-        )
+    # Items with no printers assigned cannot route tickets to order preparation.
+    # Note: Suppressed for POS vendors like KwickPOS where the export format does not support printer routing.
+    if check_printers:
+        printers = details.get("printers", [])
+        if not printers or len(printers) == 0:
+            add_audit_issue(
+                node=item_node,
+                code="MISSING_PRINTER_ROUTING",
+                message=(
+                    f"No kitchen printers or KDS routing stations configured for '{item_name}'. "
+                    "Orders placed on POS will not print or display in the kitchen."
+                ),
+                severity="error",
+            )
 
     # 3. Rule 4: Combo / Modifier Integrity Check
     # Items whose name contains combo/set/choice/option keywords should have modifiers
@@ -309,6 +311,10 @@ def run_audit(tree_root: dict[str, Any]) -> dict[str, Any]:
     items_with_issues = 0
     korean_nodes_count = 1 if tree_root.get("details", {}).get("has_korean") else 0
 
+    system_name = str(tree_root.get("details", {}).get("system", "")).strip().lower()
+    # KwickPOS export templates do not include hardware/printer routing columns
+    check_printers = "kwick" not in system_name
+
     categories = tree_root.get("children", [])
 
     for cat in categories:
@@ -330,7 +336,7 @@ def run_audit(tree_root: dict[str, Any]) -> dict[str, Any]:
                 korean_nodes_count += 1
 
             # Audit Item (Rules 3, 4, 5, Pricing Vectors)
-            audit_item_node(item)
+            audit_item_node(item, check_printers=check_printers)
 
             item_errors = item.get("details", {}).get("errors", [])
             if item_errors:
