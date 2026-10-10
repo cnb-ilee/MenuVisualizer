@@ -591,6 +591,12 @@ details[open] > summary > .tree-chevron {
   background: #e0f2fe;
 }
 
+.node-mod-final-price {
+  color: #047857;
+  font-weight: 700;
+  margin-left: 0.25rem;
+}
+
 .node-printer-pill {
   font-size: 0.75rem;
   font-weight: 600;

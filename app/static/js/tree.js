@@ -430,13 +430,32 @@
       return pricePill;
     }
 
-    // 2. For Modifier nodes: print modifier choice price if it exists (> 0). If it does not, do not print it.
-    if (typeof node.details.price === "number" && node.details.price > 0) {
-      const pricePill = document.createElement("span");
-      pricePill.className = "node-price-pill node-mod-price-pill";
-      pricePill.textContent = `+$${node.details.price.toFixed(2)}`;
-      pricePill.title = `Option Price: +$${node.details.price.toFixed(2)}`;
-      return pricePill;
+    // 2. For Modifier / Choice nodes:
+    const isModifier = (node.type === "modifier");
+    const hasPriceField = (typeof node.details.price === "number");
+
+    if (isModifier || hasPriceField) {
+      const modPrice = (hasPriceField && node.details.price > 0) ? node.details.price : 0.0;
+      const groupHasPricedChoice = Boolean(node.groupHasPricedChoice);
+      const itemBasePrice = typeof node.parentItemBasePrice === "number" ? node.parentItemBasePrice : null;
+
+      // Show price if:
+      // a) Choice has a surcharge (> 0)
+      // b) OR at least one other choice in the same group has a price (> 0), so $0 options remain visible with final price
+      if (modPrice > 0 || groupHasPricedChoice) {
+        const pill = document.createElement("span");
+        pill.className = "node-price-pill node-mod-price-pill";
+
+        if (itemBasePrice !== null) {
+          const finalPrice = itemBasePrice + modPrice;
+          pill.innerHTML = `+&dollar;${modPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${finalPrice.toFixed(2)})</span>`;
+          pill.title = `Option: +$${modPrice.toFixed(2)} | Final Item Price: $${finalPrice.toFixed(2)} (Base $${itemBasePrice.toFixed(2)} + $${modPrice.toFixed(2)})`;
+        } else {
+          pill.textContent = `+$${modPrice.toFixed(2)}`;
+          pill.title = `Option Surcharge: +$${modPrice.toFixed(2)}`;
+        }
+        return pill;
+      }
     }
 
     return null;
@@ -453,7 +472,7 @@
     return printPill;
   }
 
-  function createTreeNodeElement(node, tierType) {
+  function createTreeNodeElement(node, tierType, parentContext = {}) {
     const hasChildren = node.children && node.children.length > 0;
     const wrapper = document.createElement("div");
     wrapper.className = "tree-node";
@@ -461,6 +480,17 @@
     wrapper.dataset.nodeType = node.type || tierType;
     wrapper.dataset.nodeName = (node.name || "").toLowerCase();
     wrapper.dataset.nodeAlt = (node.alt_name || "").toLowerCase();
+
+    // Attach parent item context to node for inspector & pricing calculations
+    if (parentContext.itemBasePrice !== undefined) {
+      node.parentItemBasePrice = parentContext.itemBasePrice;
+    }
+    if (parentContext.itemName !== undefined) {
+      node.parentItemName = parentContext.itemName;
+    }
+    if (parentContext.groupHasPricedChoice !== undefined) {
+      node.groupHasPricedChoice = parentContext.groupHasPricedChoice;
+    }
 
     const pricePill = createPricePill(node);
     const printerPill = createPrinterPill(node);
@@ -530,10 +560,33 @@
 
       details.appendChild(summary);
 
+      // Context resolution for children
+      const currentType = (node.type || tierType).toLowerCase();
+      let childContext = { ...parentContext };
+
+      if (currentType === "item") {
+        const basePrice = (node.details && typeof node.details.base_price === "number" && node.details.base_price > 0)
+          ? node.details.base_price
+          : null;
+        childContext = {
+          itemBasePrice: basePrice,
+          itemName: node.name || "Item",
+        };
+      }
+
       // Recursively append children
       node.children.forEach((child) => {
         const nextTier = getNextTier(node.type || tierType);
-        const childElem = createTreeNodeElement(child, nextTier);
+        let itemContextForChild = { ...childContext };
+
+        if (nextTier === "modifier_group" || child.type === "modifier_group") {
+          const hasPricedChoice = Array.isArray(child.children) && child.children.some(
+            c => c.details && typeof c.details.price === "number" && c.details.price > 0
+          );
+          itemContextForChild.groupHasPricedChoice = hasPricedChoice;
+        }
+
+        const childElem = createTreeNodeElement(child, nextTier, itemContextForChild);
         details.appendChild(childElem);
       });
 
@@ -792,15 +845,35 @@
           priceSection.appendChild(vectorsDiv);
         }
       } else if (isMod || typeof details.price === "number") {
+        const modPrice = (typeof details.price === "number" && details.price > 0) ? details.price : 0.0;
+        const itemBasePrice = typeof node.parentItemBasePrice === "number" ? node.parentItemBasePrice : null;
+        const parentItemName = node.parentItemName || null;
+
         const modPriceVal = hasChoicePrice
           ? `<span class="inspector-value highlight-price">+$${details.price.toFixed(2)}</span>`
           : `<span class="inspector-value" style="color: #64748b; font-style: italic;">$0.00 (Included)</span>`;
 
+        let finalPriceHtml = "";
+        if (itemBasePrice !== null) {
+          const finalPrice = itemBasePrice + modPrice;
+          finalPriceHtml = `
+          <div class="inspector-item">
+            <span class="inspector-label">Final Item Price</span>
+            <span class="inspector-value highlight-price" style="color: #047857; font-weight: 700;">$${finalPrice.toFixed(2)}</span>
+          </div>
+          <div class="inspector-item">
+            <span class="inspector-label">Base Item Price</span>
+            <span class="inspector-value">${parentItemName ? `${parentItemName}: ` : ""}$${itemBasePrice.toFixed(2)}</span>
+          </div>
+          `;
+        }
+
         grid.innerHTML += `
           <div class="inspector-item">
-            <span class="inspector-label">Choice Price</span>
+            <span class="inspector-label">Choice Surcharge</span>
             ${modPriceVal}
           </div>
+          ${finalPriceHtml}
           <div class="inspector-item">
             <span class="inspector-label">Required Quantity</span>
             <span class="inspector-value">${details.required_qty !== null && details.required_qty !== undefined ? details.required_qty : "—"}</span>
