@@ -12,6 +12,8 @@ KEY ROUTES:
   GET  /api/pos-systems      : Returns list of available exported POS trees.
   GET  /api/tree/<system>    : Returns the full JSON tree for the requested POS system.
   POST /api/refresh/<system> : Re-parses the source Excel export and updates the tree JSON.
+  POST /api/upload           : Accepts arbitrary Excel upload, auto-detects vendor,
+                               parses, converts to tree, audits, and returns the tree.
 
 RUNNING THE APP:
 ----------------
@@ -24,7 +26,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime
 from typing import Any
+
+from werkzeug.utils import secure_filename
 
 # Ensure project root is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -34,6 +39,7 @@ from flask import Flask, jsonify, render_template, request, Response
 from core.tree_converter import convert_to_tree
 from parsers.clover_parser import CloverParser
 from parsers.kwick_parser import KwickPOSParser
+from parsers.vendor_detector import detect_vendor
 
 app = Flask(__name__)
 
@@ -43,18 +49,26 @@ EXPORTS_DIR = os.path.join(BASE_DIR, "exports")
 IMPORTS_DIR = os.path.join(BASE_DIR, "imports")
 
 # Registered POS parsers and their typical source Excel filenames
-SYSTEM_REGISTRY = {
+SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {
     "clover": {
         "name": "Clover POS",
         "parser_class": CloverParser,
         "default_filename": "Clover_POS_Export.xlsx",
         "tree_filename": "clover_tree.json",
+        "vendor": "clover",
+        "display_name": "Clover POS",
+        "is_uploaded": False,
+        "original_filename": "Clover_POS_Export.xlsx",
     },
     "kwickpos": {
         "name": "KwickPOS",
         "parser_class": KwickPOSParser,
         "default_filename": "Kwick_POS_Export.xlsx",
         "tree_filename": "kwickpos_tree.json",
+        "vendor": "kwickpos",
+        "display_name": "KwickPOS",
+        "is_uploaded": False,
+        "original_filename": "Kwick_POS_Export.xlsx",
     },
 }
 
@@ -81,7 +95,7 @@ def index():
 def get_pos_systems():
     """
     List all available POS systems.
-    Returns metadata including name, whether exported JSON exists, and file size.
+    Returns metadata including name, whether exported JSON exists, vendor type, and stats.
     """
     systems_data = []
 
@@ -102,8 +116,12 @@ def get_pos_systems():
         systems_data.append({
             "id": sys_id,
             "name": info["name"],
+            "vendor": info.get("vendor", sys_id),
+            "display_name": info.get("display_name", info["name"]),
             "has_tree": has_tree,
             "has_excel": excel_path is not None,
+            "is_uploaded": info.get("is_uploaded", False),
+            "original_filename": info.get("original_filename", info["default_filename"]),
             "stats": stats,
         })
 
@@ -177,6 +195,108 @@ def refresh_tree(system_id: str):
         })
     except Exception as exc:
         return jsonify({"error": f"Refresh failed: {exc}"}), 500
+
+
+@app.route("/api/upload", methods=["POST"])
+def upload_file():
+    """
+    Handle user uploading an arbitrary POS Excel export file (.xlsx, .xls).
+    Automatically inspects and detects whether the workbook is Clover or KwickPOS,
+    parses the menu hierarchy, converts to the 4-tier tree, runs the audit engine,
+    and returns the resulting tree data.
+    """
+    if "file" not in request.files:
+        return jsonify({"error": "No file uploaded in request form ('file' field required)."}), 400
+
+    uploaded_file = request.files["file"]
+    if not uploaded_file or not uploaded_file.filename:
+        return jsonify({"error": "No file selected for upload."}), 400
+
+    original_filename = uploaded_file.filename
+    ext = os.path.splitext(original_filename)[1].lower()
+    if ext not in [".xlsx", ".xls"]:
+        return jsonify({
+            "error": f"Invalid file format '{ext}'. Please upload an Excel workbook (.xlsx or .xls)."
+        }), 400
+
+    os.makedirs(IMPORTS_DIR, exist_ok=True)
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+
+    safe_name = secure_filename(original_filename)
+    if not safe_name:
+        safe_name = f"uploaded_menu{ext}"
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    stored_filename = f"{timestamp}_{safe_name}"
+    save_path = os.path.join(IMPORTS_DIR, stored_filename)
+    uploaded_file.save(save_path)
+
+    # 1. Automatic format detection
+    detection = detect_vendor(save_path)
+    vendor = detection.get("vendor", "unknown")
+
+    if vendor == "unknown":
+        return jsonify({
+            "error": "Unrecognized POS Format",
+            "message": detection.get(
+                "message",
+                "The uploaded file could not be identified as Clover or KwickPOS."
+            ),
+            "detection": detection,
+        }), 400
+
+    # 2. Select appropriate parser
+    parser_class = CloverParser if vendor == "clover" else KwickPOSParser
+    try:
+        parser = parser_class()
+        pos_dict = parser.parse(save_path, force_detect=True)
+    except Exception as exc:
+        return jsonify({
+            "error": f"Failed to parse {detection['display_name']} workbook: {exc}",
+            "detection": detection,
+        }), 500
+
+    # 3. Convert to unified 4-tier tree & run audit engine
+    sys_id = f"uploaded_{vendor}_{timestamp}"
+    tree_filename = f"{sys_id}_tree.json"
+    tree_export_path = os.path.join(EXPORTS_DIR, tree_filename)
+
+    try:
+        tree_data = convert_to_tree(
+            pos_dict,
+            export_path=tree_export_path,
+            run_audits=True,
+            auto_export=True,
+        )
+    except Exception as exc:
+        return jsonify({
+            "error": f"Failed to build menu tree: {exc}",
+            "detection": detection,
+        }), 500
+
+    # 4. Register in SYSTEM_REGISTRY so switching & refreshing work seamlessly
+    display_title = f"{detection['display_name']} ({original_filename})"
+    SYSTEM_REGISTRY[sys_id] = {
+        "name": display_title,
+        "parser_class": parser_class,
+        "default_filename": stored_filename,
+        "tree_filename": tree_filename,
+        "vendor": vendor,
+        "display_name": detection["display_name"],
+        "original_filename": original_filename,
+        "is_uploaded": True,
+    }
+
+    return jsonify({
+        "success": True,
+        "system_id": sys_id,
+        "vendor": vendor,
+        "vendor_name": detection["display_name"],
+        "confidence": detection["confidence"],
+        "filename": original_filename,
+        "detection": detection,
+        "tree": tree_data,
+    })
 
 
 if __name__ == "__main__":

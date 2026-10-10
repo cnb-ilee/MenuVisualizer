@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from tests.test_schema           import run as run_schema
 from tests.test_column_detector  import run as run_detector
+from tests.test_vendor_detector  import run as run_vendor_detector
 from tests.test_clover_parser    import run as run_clover
 from tests.test_kwick_parser     import run as run_kwick
 from tests.test_tree_converter   import run as run_tree
@@ -39,6 +40,8 @@ def main():
     suite_results["Schema          (core/schema.py)"]             = run_schema()
     print()
     suite_results["Column Detector (parsers/column_detector.py)"] = run_detector()
+    print()
+    suite_results["Vendor Detector (parsers/vendor_detector.py)"] = run_vendor_detector()
     print()
     suite_results["Clover Parser   (parsers/clover_parser.py)"]   = run_clover()
     print()

@@ -156,7 +156,7 @@ This document outlines upcoming feature enhancements and architectural standards
 
 | Task ID | Pipeline Stage | Feature | Target Component(s) | Status |
 | :---: | :---: | :--- | :--- | :---: |
-| **TODO-1** | Stage 1 | Automatic POS format detection & dynamic Excel file input | `parsers/vendor_detector.py`, `app/app.py`, `index.html` | ⏳ Pending |
+| **TODO-1** | Stage 1 | Automatic POS format detection & dynamic Excel file input | `parsers/vendor_detector.py`, `app/app.py`, `index.html` | ✅ Complete |
 | **TODO-2** | Stage 3 | Category filter dropdown and quick filter chips | `app/static/js/tree.js`, `styles.css`, `index.html` | ⏳ Pending |
 | **TODO-3** | Stage 2 / 3 | Dual modifier pricing (Choice delta + Final item composite price) | `core/tree_converter.py`, `tree.js`, `styles.css` | ⏳ Pending |
 | **TODO-4** | Stage 2 / 3 | Printer routing check with visual item highlighting (vendor-aware) | `core/audit_engine.py`, `tree.js`, `styles.css` | ⏳ Pending |

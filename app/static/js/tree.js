@@ -21,12 +21,24 @@
     treeData: null,
     selectedNode: null,
     searchQuery: "",
+    systems: [],
   };
 
   // DOM Elements Cache
   const elements = {
     posSelect: document.getElementById("pos-select"),
     btnRefresh: document.getElementById("btn-refresh"),
+    btnImportFile: document.getElementById("btn-import-file"),
+    fileInput: document.getElementById("file-input"),
+    btnBannerChange: document.getElementById("btn-banner-change"),
+    vendorBanner: document.getElementById("vendor-banner"),
+    vendorBannerIcon: document.getElementById("vendor-banner-icon"),
+    vendorBannerTitle: document.getElementById("vendor-banner-title"),
+    vendorBannerBadge: document.getElementById("vendor-banner-badge"),
+    vendorBannerConfidence: document.getElementById("vendor-banner-confidence"),
+    vendorBannerSubtitle: document.getElementById("vendor-banner-subtitle"),
+    dropOverlay: document.getElementById("drop-overlay"),
+    appContainer: document.getElementById("app-container"),
     searchInput: document.getElementById("search-input"),
     btnClearSearch: document.getElementById("btn-clear-search"),
     btnExpandAll: document.getElementById("btn-expand-all"),
@@ -51,6 +63,7 @@
 
   async function init() {
     bindEvents();
+    setupDragAndDrop();
     await loadPosSystems();
   }
 
@@ -64,6 +77,24 @@
         refreshTree(state.currentSystem);
       }
     });
+
+    // File Import Button & Hidden File Input
+    if (elements.btnImportFile && elements.fileInput) {
+      elements.btnImportFile.addEventListener("click", () => {
+        elements.fileInput.click();
+      });
+      elements.fileInput.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          uploadMenuFile(e.target.files[0]);
+        }
+      });
+    }
+
+    if (elements.btnBannerChange && elements.fileInput) {
+      elements.btnBannerChange.addEventListener("click", () => {
+        elements.fileInput.click();
+      });
+    }
 
     elements.searchInput.addEventListener("input", (e) => {
       handleSearch(e.target.value);
@@ -84,24 +115,202 @@
     });
   }
 
+  // ------------------------------------------------------------------
+  // 2. Drag & Drop File Upload Handling
+  // ------------------------------------------------------------------
+
+  function setupDragAndDrop() {
+    let dragCounter = 0;
+
+    window.addEventListener("dragenter", (e) => {
+      e.preventDefault();
+      dragCounter++;
+      if (elements.dropOverlay) {
+        elements.dropOverlay.style.display = "flex";
+      }
+    });
+
+    window.addEventListener("dragleave", (e) => {
+      e.preventDefault();
+      dragCounter--;
+      if (dragCounter <= 0 && elements.dropOverlay) {
+        elements.dropOverlay.style.display = "none";
+        dragCounter = 0;
+      }
+    });
+
+    window.addEventListener("dragover", (e) => {
+      e.preventDefault();
+    });
+
+    window.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      if (elements.dropOverlay) {
+        elements.dropOverlay.style.display = "none";
+      }
+
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        const file = e.dataTransfer.files[0];
+        uploadMenuFile(file);
+      }
+    });
+  }
+
+  async function uploadMenuFile(file) {
+    if (!file) return;
+
+    const validExtensions = [".xlsx", ".xls"];
+    const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
+    if (!validExtensions.includes(ext)) {
+      showToast(`Invalid file type "${file.name}". Please upload an Excel .xlsx or .xls file.`, "error");
+      return;
+    }
+
+    const originalBtnText = elements.btnImportFile ? elements.btnImportFile.innerHTML : "";
+    if (elements.btnImportFile) {
+      elements.btnImportFile.innerHTML = "⏳ Detecting Format...";
+      elements.btnImportFile.disabled = true;
+    }
+    showToast(`Analyzing workbook format for "${file.name}"...`, "info");
+    showLoading();
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const response = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || result.message || `Upload failed (status ${response.status})`);
+      }
+
+      // Add to select options if not present
+      let optionExists = false;
+      for (let i = 0; i < elements.posSelect.options.length; i++) {
+        if (elements.posSelect.options[i].value === result.system_id) {
+          optionExists = true;
+          break;
+        }
+      }
+
+      const icon = result.vendor === "clover" ? "🍀" : result.vendor === "kwickpos" ? "⚡" : "📋";
+      if (!optionExists) {
+        const newOption = document.createElement("option");
+        newOption.value = result.system_id;
+        newOption.textContent = `${icon} ${result.vendor_name} (${result.filename})`;
+        elements.posSelect.insertBefore(newOption, elements.posSelect.firstChild);
+      }
+
+      // Store in state.systems
+      const newSysObj = {
+        id: result.system_id,
+        name: `${result.vendor_name} (${result.filename})`,
+        vendor: result.vendor,
+        display_name: result.vendor_name,
+        original_filename: result.filename,
+        is_uploaded: true,
+      };
+      state.systems = [newSysObj, ...state.systems.filter((s) => s.id !== result.system_id)];
+
+      elements.posSelect.value = result.system_id;
+      state.currentSystem = result.system_id;
+      state.treeData = result.tree;
+      state.selectedNode = null;
+      clearInspector();
+
+      updateVendorBanner(newSysObj, result.detection);
+      updateStatsBar(result.tree);
+      renderTree(result.tree);
+
+      const confidencePct = Math.round((result.confidence || 1.0) * 100);
+      showToast(
+        `Auto-detected as ${result.vendor_name} (${confidencePct}% match). Menu loaded!`,
+        "success"
+      );
+    } catch (err) {
+      showToast(err.message, "error");
+      showEmptyState(`Upload error: ${err.message}`);
+    } finally {
+      if (elements.btnImportFile) {
+        elements.btnImportFile.innerHTML = originalBtnText || "📂 Import Menu File";
+        elements.btnImportFile.disabled = false;
+      }
+      if (elements.fileInput) {
+        elements.fileInput.value = "";
+      }
+    }
+  }
+
+  function updateVendorBanner(systemInfo, detection = null) {
+    if (!elements.vendorBanner) return;
+
+    elements.vendorBanner.style.display = "flex";
+    elements.vendorBanner.classList.remove("vendor-banner-clover", "vendor-banner-kwickpos");
+
+    const vendor = (systemInfo && systemInfo.vendor) || (detection && detection.vendor) || "clover";
+    const isClover = vendor === "clover";
+    const isKwick = vendor === "kwickpos";
+
+    if (isClover) {
+      elements.vendorBanner.classList.add("vendor-banner-clover");
+      elements.vendorBannerIcon.textContent = "🍀";
+      elements.vendorBannerTitle.textContent = "Clover POS";
+    } else if (isKwick) {
+      elements.vendorBanner.classList.add("vendor-banner-kwickpos");
+      elements.vendorBannerIcon.textContent = "⚡";
+      elements.vendorBannerTitle.textContent = "KwickPOS";
+    } else {
+      elements.vendorBannerIcon.textContent = "📋";
+      elements.vendorBannerTitle.textContent = systemInfo.name || "POS Menu";
+    }
+
+    if (detection && typeof detection.confidence === "number") {
+      elements.vendorBannerConfidence.style.display = "inline-block";
+      elements.vendorBannerConfidence.textContent = `${Math.round(detection.confidence * 100)}% Match`;
+      elements.vendorBannerBadge.textContent = "Auto-Detected";
+    } else {
+      elements.vendorBannerConfidence.style.display = "inline-block";
+      elements.vendorBannerConfidence.textContent = "100% Match";
+      elements.vendorBannerBadge.textContent = systemInfo.is_uploaded ? "Imported File" : "Standard Export";
+    }
+
+    const filename =
+      (detection && detection.filename) ||
+      systemInfo.original_filename ||
+      systemInfo.default_filename ||
+      systemInfo.name;
+    elements.vendorBannerSubtitle.textContent = `Active File: ${filename}`;
+  }
+
+  // ------------------------------------------------------------------
+  // 3. Systems Loading & Tree Data
+  // ------------------------------------------------------------------
+
   async function loadPosSystems() {
     try {
       const response = await fetch("/api/pos-systems");
       const data = await response.json();
       const systems = data.systems || [];
+      state.systems = systems;
 
       elements.posSelect.innerHTML = "";
 
       if (systems.length === 0) {
         elements.posSelect.innerHTML = '<option value="">No POS systems found</option>';
-        showEmptyState("No POS export files found in imports/ or exports/.");
+        showEmptyState("No POS export files found. Click 'Import Menu File' above to load an Excel workbook.");
         return;
       }
 
       systems.forEach((sys) => {
         const option = document.createElement("option");
         option.value = sys.id;
-        option.textContent = sys.name;
+        const icon = sys.vendor === "clover" ? "🍀" : sys.vendor === "kwickpos" ? "⚡" : "📋";
+        option.textContent = `${icon} ${sys.name}`;
         elements.posSelect.appendChild(option);
       });
 
@@ -115,15 +324,18 @@
     }
   }
 
-  // ------------------------------------------------------------------
-  // 2. Fetching & Parsing Tree Data
-  // ------------------------------------------------------------------
-
   async function loadTree(systemId) {
     state.currentSystem = systemId;
     state.selectedNode = null;
     clearInspector();
     showLoading();
+
+    const sysInfo = state.systems.find((s) => s.id === systemId) || {
+      id: systemId,
+      name: systemId,
+      vendor: systemId.includes("kwick") ? "kwickpos" : "clover",
+    };
+    updateVendorBanner(sysInfo);
 
     try {
       const response = await fetch(`/api/tree/${systemId}`);

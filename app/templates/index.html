@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
 </head>
 <body>
-  <div class="app-container">
+  <div class="app-container" id="app-container">
     <!-- Top Navigation & Controls Bar -->
     <header class="app-header">
       <div class="brand">
@@ -19,6 +19,14 @@
       </div>
 
       <div class="header-controls">
+        <!-- File Import Control -->
+        <div class="control-group">
+          <input type="file" id="file-input" accept=".xlsx, .xls" style="display: none;">
+          <button id="btn-import-file" class="btn btn-primary" title="Import an Excel menu file (.xlsx, .xls)">
+            📂 Import Menu File
+          </button>
+        </div>
+
         <!-- POS System Switcher -->
         <div class="control-group">
           <label for="pos-select">POS System:</label>
@@ -48,6 +56,27 @@
         </div>
       </div>
     </header>
+
+    <!-- Active Vendor Detection Banner (Prominent Header Indicator) -->
+    <div id="vendor-banner" class="vendor-banner" style="display: none;">
+      <div class="vendor-banner-content">
+        <span id="vendor-banner-icon" class="vendor-banner-icon">🍀</span>
+        <div class="vendor-banner-text">
+          <div class="vendor-banner-title-row">
+            <span id="vendor-banner-title" class="vendor-banner-title">Clover POS</span>
+            <span id="vendor-banner-badge" class="vendor-banner-badge">Auto-Detected</span>
+            <span id="vendor-banner-confidence" class="vendor-banner-confidence">100% Match</span>
+          </div>
+          <span id="vendor-banner-subtitle" class="vendor-banner-subtitle">Source: Clover_POS_Export.xlsx</span>
+        </div>
+      </div>
+      <div class="vendor-banner-actions">
+        <span class="vendor-banner-hint">💡 Drag & drop any .xlsx file anywhere to auto-detect</span>
+        <button id="btn-banner-change" class="btn btn-outline btn-sm" title="Upload a different menu file">
+          📂 Choose Different File
+        </button>
+      </div>
+    </div>
 
     <!-- Sub-header Statistics Bar -->
     <section class="stats-bar" id="stats-bar">
@@ -98,6 +127,15 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- Drag and Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay" style="display: none;">
+    <div class="drop-modal">
+      <div class="drop-icon">📥</div>
+      <h3>Drop Excel File Here</h3>
+      <p>Release to auto-detect POS format (Clover or KwickPOS) and visualize the menu hierarchy.</p>
+    </div>
   </div>
 
   <!-- Notification Toast Container -->

@@ -103,6 +103,51 @@ def run():
     results.append(check("Refresh response success == True", refresh_data.get("success") is True))
     results.append(check("Refresh response contains refreshed tree", "tree" in refresh_data and refresh_data["tree"]["id"] == "root"))
 
+    # ── 7. Dynamic File Upload & Vendor Detection ──────────────────────
+    print("\n-- Dynamic File Upload API (POST /api/upload) --")
+    # Empty upload
+    res_empty_upload = client.post("/api/upload")
+    results.append(check("POST /api/upload with no file returns 400", res_empty_upload.status_code == 400))
+
+    # Invalid extension
+    import io
+    res_txt_upload = client.post(
+        "/api/upload",
+        data={"file": (io.BytesIO(b"not an excel file"), "test.txt")},
+        content_type="multipart/form-data",
+    )
+    results.append(check("POST /api/upload with .txt file returns 400", res_txt_upload.status_code == 400))
+
+    # Real Clover export upload
+    if os.path.exists("Clover_POS_Export.xlsx"):
+        with open("Clover_POS_Export.xlsx", "rb") as f:
+            clover_bytes = f.read()
+        res_upload_clover = client.post(
+            "/api/upload",
+            data={"file": (io.BytesIO(clover_bytes), "My_Uploaded_Clover.xlsx")},
+            content_type="multipart/form-data",
+        )
+        results.append(check("Upload real Clover returns 200 OK", res_upload_clover.status_code == 200))
+        clover_upload_data = json.loads(res_upload_clover.data.decode("utf-8"))
+        results.append(check("Upload detects vendor as 'clover'", clover_upload_data.get("vendor") == "clover"))
+        results.append(check("Upload returns display_name 'Clover POS'", clover_upload_data.get("vendor_name") == "Clover POS"))
+        results.append(check("Upload returns valid tree with root ID", clover_upload_data.get("tree", {}).get("id") == "root"))
+
+    # Real KwickPOS export upload
+    if os.path.exists("Kwick_POS_Export.xlsx"):
+        with open("Kwick_POS_Export.xlsx", "rb") as f:
+            kwick_bytes = f.read()
+        res_upload_kwick = client.post(
+            "/api/upload",
+            data={"file": (io.BytesIO(kwick_bytes), "My_Uploaded_KwickPOS.xlsx")},
+            content_type="multipart/form-data",
+        )
+        results.append(check("Upload real KwickPOS returns 200 OK", res_upload_kwick.status_code == 200))
+        kwick_upload_data = json.loads(res_upload_kwick.data.decode("utf-8"))
+        results.append(check("Upload detects vendor as 'kwickpos'", kwick_upload_data.get("vendor") == "kwickpos"))
+        results.append(check("Upload returns display_name 'KwickPOS'", kwick_upload_data.get("vendor_name") == "KwickPOS"))
+        results.append(check("Upload returns valid tree with root ID", kwick_upload_data.get("tree", {}).get("id") == "root"))
+
     # ── Summary ──────────────────────────────────────────────────────
     passed = sum(results)
     total = len(results)
