@@ -27,6 +27,13 @@
           </button>
         </div>
 
+        <!-- File Export Control -->
+        <div class="control-group">
+          <button id="btn-export-excel" class="btn btn-export" title="Export the current menu tree to a Clover or KwickPOS Excel workbook (.xlsx)">
+            📥 Export to Excel
+          </button>
+        </div>
+
         <!-- POS System Switcher -->
         <div class="control-group">
           <label for="pos-select">POS System:</label>
@@ -78,6 +85,9 @@
       </div>
       <div class="vendor-banner-actions">
         <span class="vendor-banner-hint">💡 Drag & drop any .xlsx file anywhere to auto-detect</span>
+        <button id="btn-banner-export" class="btn btn-export btn-sm" title="Export this menu tree to Excel (.xlsx)">
+          📥 Export
+        </button>
         <button id="btn-banner-change" class="btn btn-outline btn-sm" title="Upload a different menu file">
           📂 Choose Different File
         </button>
@@ -141,6 +151,61 @@
       <div class="drop-icon">📥</div>
       <h3>Drop Excel File Here</h3>
       <p>Release to auto-detect POS format (Clover or KwickPOS) and visualize the menu hierarchy.</p>
+    </div>
+  </div>
+
+  <!-- Excel Export Dialog Modal -->
+  <div id="export-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-icon">📊</span>
+          <div>
+            <h3 class="modal-title">Export Menu Tree to Excel</h3>
+            <p class="modal-subtitle">Download as a fully compliant POS Excel spreadsheet (.xlsx)</p>
+          </div>
+        </div>
+        <button id="btn-close-export-modal" class="modal-close" title="Close dialog">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Target POS Format -->
+        <div class="form-group">
+          <label class="form-label">Target POS Format:</label>
+          <div class="format-options">
+            <label class="format-card active" id="format-card-clover">
+              <input type="radio" name="export-format" value="clover" id="format-radio-clover" checked>
+              <div class="format-card-content">
+                <div class="format-name">🍀 Clover POS</div>
+                <div class="format-desc">Multi-sheet: Items, Modifier Groups, Categories & Sort Orders</div>
+              </div>
+            </label>
+            <label class="format-card" id="format-card-kwickpos">
+              <input type="radio" name="export-format" value="kwickpos" id="format-radio-kwickpos">
+              <div class="format-card-content">
+                <div class="format-name">⚡ KwickPOS</div>
+                <div class="format-desc">Bilingual UTF-8 Korean/English: Category, Items, Global Modifiers</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- File Name Input -->
+        <div class="form-group">
+          <label class="form-label" for="export-filename-input">File Name:</label>
+          <div class="filename-input-wrapper">
+            <input type="text" id="export-filename-input" class="form-input" placeholder="e.g. Clover_Menu_Export_20261010.xlsx" spellcheck="false" autocomplete="off">
+          </div>
+          <span class="form-hint">Extension defaults to <strong>.xlsx</strong> automatically if not specified.</span>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="btn-cancel-export" class="btn btn-outline">Cancel</button>
+        <button id="btn-do-export" class="btn btn-export">
+          <span class="btn-text">📥 Download Excel File</span>
+        </button>
+      </div>
     </div>
   </div>
 

@@ -56,6 +56,17 @@
     searchCount: document.getElementById("search-count"),
     searchMatches: document.getElementById("search-matches"),
     toastContainer: document.getElementById("toast-container"),
+    btnExportExcel: document.getElementById("btn-export-excel"),
+    btnBannerExport: document.getElementById("btn-banner-export"),
+    exportModal: document.getElementById("export-modal"),
+    btnCloseExportModal: document.getElementById("btn-close-export-modal"),
+    btnCancelExport: document.getElementById("btn-cancel-export"),
+    btnDoExport: document.getElementById("btn-do-export"),
+    exportFilenameInput: document.getElementById("export-filename-input"),
+    formatRadioClover: document.getElementById("format-radio-clover"),
+    formatRadioKwickpos: document.getElementById("format-radio-kwickpos"),
+    formatCardClover: document.getElementById("format-card-clover"),
+    formatCardKwickpos: document.getElementById("format-card-kwickpos"),
   };
 
   // ------------------------------------------------------------------
@@ -121,6 +132,212 @@
     elements.btnCollapseAll.addEventListener("click", () => {
       expandToLevel("collapse");
     });
+
+    // Excel Export Dialog Triggers
+    if (elements.btnExportExcel) {
+      elements.btnExportExcel.addEventListener("click", () => {
+        openExportModal();
+      });
+    }
+
+    if (elements.btnBannerExport) {
+      elements.btnBannerExport.addEventListener("click", () => {
+        openExportModal();
+      });
+    }
+
+    if (elements.btnCloseExportModal) {
+      elements.btnCloseExportModal.addEventListener("click", () => {
+        closeExportModal();
+      });
+    }
+
+    if (elements.btnCancelExport) {
+      elements.btnCancelExport.addEventListener("click", () => {
+        closeExportModal();
+      });
+    }
+
+    if (elements.exportModal) {
+      elements.exportModal.addEventListener("click", (e) => {
+        if (e.target === elements.exportModal) {
+          closeExportModal();
+        }
+      });
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && elements.exportModal && elements.exportModal.style.display !== "none") {
+        closeExportModal();
+      }
+    });
+
+    if (elements.btnDoExport) {
+      elements.btnDoExport.addEventListener("click", () => {
+        doExportExcel();
+      });
+    }
+
+    if (elements.exportFilenameInput) {
+      elements.exportFilenameInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          doExportExcel();
+        }
+      });
+    }
+
+    // Format selection cards & radios
+    const formatRadios = document.querySelectorAll('input[name="export-format"]');
+    formatRadios.forEach((radio) => {
+      radio.addEventListener("change", (e) => {
+        setExportFormat(e.target.value);
+      });
+    });
+
+    if (elements.formatCardClover) {
+      elements.formatCardClover.addEventListener("click", () => {
+        setExportFormat("clover");
+      });
+    }
+
+    if (elements.formatCardKwickpos) {
+      elements.formatCardKwickpos.addEventListener("click", () => {
+        setExportFormat("kwickpos");
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 1.5. Excel Export Modal & Download Logic
+  // ------------------------------------------------------------------
+
+  function getDefaultExportFilename(format) {
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const vendorLabel = (format === "kwickpos") ? "KwickPOS" : "Clover";
+    return `${vendorLabel}_Menu_Export_${today}.xlsx`;
+  }
+
+  function setExportFormat(format) {
+    const isKwick = (format === "kwickpos");
+    if (elements.formatCardClover && elements.formatCardKwickpos) {
+      elements.formatCardClover.classList.toggle("active", !isKwick);
+      elements.formatCardKwickpos.classList.toggle("active", isKwick);
+    }
+    if (elements.formatRadioClover && elements.formatRadioKwickpos) {
+      elements.formatRadioClover.checked = !isKwick;
+      elements.formatRadioKwickpos.checked = isKwick;
+    }
+
+    // Auto-update filename if it was unchanged from the previous default
+    if (elements.exportFilenameInput) {
+      const currentVal = elements.exportFilenameInput.value.trim();
+      const prevDefault = elements.exportFilenameInput.dataset.lastDefault;
+      if (!currentVal || currentVal === prevDefault) {
+        const newDefault = getDefaultExportFilename(format);
+        elements.exportFilenameInput.value = newDefault;
+        elements.exportFilenameInput.dataset.lastDefault = newDefault;
+      }
+    }
+  }
+
+  function openExportModal() {
+    if (!elements.exportModal) return;
+
+    // Detect format based on active tree system
+    const currentSys = (state.currentSystem || (state.treeData && state.treeData.details && state.treeData.details.system) || "").toLowerCase();
+    const isKwick = currentSys.includes("kwick");
+    const initialFormat = isKwick ? "kwickpos" : "clover";
+
+    const defaultFilename = getDefaultExportFilename(initialFormat);
+    if (elements.exportFilenameInput) {
+      elements.exportFilenameInput.value = defaultFilename;
+      elements.exportFilenameInput.dataset.lastDefault = defaultFilename;
+    }
+
+    setExportFormat(initialFormat);
+    elements.exportModal.style.display = "flex";
+
+    // Focus and select the filename base (before .xlsx)
+    setTimeout(() => {
+      if (elements.exportFilenameInput) {
+        elements.exportFilenameInput.focus();
+        const dotIndex = elements.exportFilenameInput.value.lastIndexOf(".");
+        if (dotIndex > 0) {
+          elements.exportFilenameInput.setSelectionRange(0, dotIndex);
+        } else {
+          elements.exportFilenameInput.select();
+        }
+      }
+    }, 60);
+  }
+
+  function closeExportModal() {
+    if (elements.exportModal) {
+      elements.exportModal.style.display = "none";
+    }
+  }
+
+  async function doExportExcel() {
+    const selectedRadio = document.querySelector('input[name="export-format"]:checked');
+    const selectedFormat = selectedRadio ? selectedRadio.value : "clover";
+
+    let filename = elements.exportFilenameInput ? elements.exportFilenameInput.value.trim() : "";
+    if (!filename) {
+      filename = getDefaultExportFilename(selectedFormat);
+    }
+
+    // Enforce .xlsx extension
+    if (!filename.toLowerCase().endsWith(".xlsx") && !filename.toLowerCase().endsWith(".xls")) {
+      filename += ".xlsx";
+    }
+
+    const btn = elements.btnDoExport;
+    const originalText = btn ? btn.innerHTML : "📥 Download Excel File";
+
+    try {
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<span>⏳ Exporting ${selectedFormat === "kwickpos" ? "KwickPOS" : "Clover"} Excel...</span>`;
+      }
+
+      const response = await fetch("/api/export/excel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          system_id: state.currentSystem,
+          format: selectedFormat,
+          filename: filename,
+          tree: state.treeData,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `Export failed with status ${response.status}`);
+      }
+
+      // Download binary Excel blob directly in browser
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+
+      showToast(`Exported "${filename}" successfully!`, "success");
+      closeExportModal();
+    } catch (err) {
+      showToast(`Export failed: ${err.message}`, "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+      }
+    }
   }
 
   // ------------------------------------------------------------------

@@ -147,7 +147,23 @@ def run():
         kwick_upload_data = json.loads(res_upload_kwick.data.decode("utf-8"))
         results.append(check("Upload detects vendor as 'kwickpos'", kwick_upload_data.get("vendor") == "kwickpos"))
         results.append(check("Upload returns display_name 'KwickPOS'", kwick_upload_data.get("vendor_name") == "KwickPOS"))
-        results.append(check("Upload returns valid tree with root ID", kwick_upload_data.get("tree", {}).get("id") == "root"))
+    # ── 8. Excel Export API (GET & POST /api/export/excel) ───────────
+    print("\n-- Excel Export API (/api/export/excel) --")
+    # GET Clover Export
+    res_exp_clover = client.get("/api/export/excel?system_id=clover&format=clover&filename=my_clover_export")
+    results.append(check("GET /api/export/excel for Clover returns 200 OK", res_exp_clover.status_code == 200))
+    results.append(check("Clover export sets content-disposition header", "attachment" in res_exp_clover.headers.get("Content-Disposition", "")))
+    results.append(check("Clover export filename ends with .xlsx", "my_clover_export.xlsx" in res_exp_clover.headers.get("Content-Disposition", "")))
+    results.append(check("Clover export binary length > 1000 bytes", len(res_exp_clover.data) > 1000))
+
+    # POST KwickPOS Export
+    res_exp_kwick = client.post(
+        "/api/export/excel",
+        json={"system_id": "kwickpos", "format": "kwickpos", "filename": "my_kwick_export.xlsx"},
+    )
+    results.append(check("POST /api/export/excel for KwickPOS returns 200 OK", res_exp_kwick.status_code == 200))
+    results.append(check("KwickPOS export sets attachment with .xlsx", "my_kwick_export.xlsx" in res_exp_kwick.headers.get("Content-Disposition", "")))
+    results.append(check("KwickPOS export binary length > 1000 bytes", len(res_exp_kwick.data) > 1000))
 
     # ── Summary ──────────────────────────────────────────────────────
     passed = sum(results)

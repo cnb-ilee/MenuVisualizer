@@ -25,6 +25,7 @@ from tests.test_kwick_parser      import run as run_kwick
 from tests.test_tree_converter    import run as run_tree
 from tests.test_audit_engine      import run as run_audit
 from tests.test_app               import run as run_app
+from tests.test_excel_exporter    import run as run_excel_exporter
 
 SEP = "=" * 60
 
@@ -53,6 +54,8 @@ def main():
     suite_results["Tree Converter   (core/tree_converter.py)"]      = run_tree()
     print()
     suite_results["Audit Engine     (core/audit_engine.py)"]        = run_audit()
+    print()
+    suite_results["Excel Exporter   (core/excel_exporter.py)"]      = run_excel_exporter()
     print()
     suite_results["Flask Web App    (app/app.py)"]                  = run_app()
 

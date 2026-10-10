@@ -34,9 +34,10 @@ from werkzeug.utils import secure_filename
 # Ensure project root is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from flask import Flask, jsonify, render_template, request, Response
+from flask import Flask, jsonify, render_template, request, Response, send_file
 
 from core.tree_converter import convert_to_tree
+from core.excel_exporter import export_tree_to_excel
 from parsers.clover_parser import CloverParser
 from parsers.kwick_parser import KwickPOSParser
 from parsers.vendor_detector import detect_vendor
@@ -297,6 +298,88 @@ def upload_file():
         "detection": detection,
         "tree": tree_data,
     })
+
+
+@app.route("/api/export/excel", methods=["GET", "POST"])
+def export_excel():
+    """
+    Export a menu tree to an authentic Clover or KwickPOS Excel workbook (.xlsx).
+    Handles both JSON POST and GET query parameters.
+    """
+    if request.method == "POST":
+        req_data = request.get_json(silent=True) or request.form.to_dict() or {}
+    else:
+        req_data = request.args.to_dict()
+
+    system_id = req_data.get("system_id", "clover").lower().strip()
+    target_format = (req_data.get("format") or req_data.get("vendor") or "").lower().strip()
+    user_filename = (req_data.get("filename") or "").strip()
+
+    # 1. Resolve tree data
+    tree_data = req_data.get("tree")
+    if not tree_data:
+        sys_key = system_id
+        if sys_key not in SYSTEM_REGISTRY:
+            sys_key = next((k for k in SYSTEM_REGISTRY if k in sys_key), "clover")
+
+        sys_info = SYSTEM_REGISTRY[sys_key]
+        tree_path = os.path.join(EXPORTS_DIR, sys_info["tree_filename"])
+        if not os.path.exists(tree_path):
+            excel_path = _find_excel_file(sys_info["default_filename"])
+            if excel_path:
+                try:
+                    parser = sys_info["parser_class"]()
+                    pos_dict = parser.parse(excel_path)
+                    tree_data = convert_to_tree(pos_dict, export_path=tree_path)
+                except Exception as exc:
+                    return jsonify({"error": f"Failed to generate tree for export: {exc}"}), 500
+            else:
+                return jsonify({"error": f"Menu tree file for '{sys_info['name']}' not found."}), 404
+        else:
+            try:
+                with open(tree_path, "r", encoding="utf-8") as f:
+                    tree_data = json.load(f)
+            except Exception as exc:
+                return jsonify({"error": f"Failed to load tree: {exc}"}), 500
+
+    # 2. Determine target vendor format if not explicitly provided
+    if not target_format:
+        tree_system = (tree_data.get("details", {}).get("system") or "").lower()
+        if "kwick" in tree_system or "kwick" in system_id:
+            target_format = "kwickpos"
+        else:
+            target_format = "clover"
+
+    # 3. Format and sanitize output filename
+    default_vendor_label = "KwickPOS" if "kwick" in target_format else "Clover"
+    today_str = datetime.now().strftime("%Y%m%d")
+
+    if not user_filename:
+        user_filename = f"{default_vendor_label}_Menu_Export_{today_str}.xlsx"
+    else:
+        # Enforce .xlsx extension
+        if not (user_filename.lower().endswith(".xlsx") or user_filename.lower().endswith(".xls")):
+            user_filename = f"{user_filename}.xlsx"
+
+    # Sanitize for safe filesystem handling while keeping download filename clean
+    safe_download_name = secure_filename(user_filename)
+    if not safe_download_name or not safe_download_name.endswith(".xlsx"):
+        safe_download_name = f"{default_vendor_label}_Menu_Export_{today_str}.xlsx"
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    server_filename = f"export_{timestamp}_{safe_download_name}"
+    server_file_path = os.path.join(EXPORTS_DIR, server_filename)
+
+    try:
+        export_tree_to_excel(tree_data, server_file_path, vendor=target_format)
+        return send_file(
+            server_file_path,
+            as_attachment=True,
+            download_name=safe_download_name,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    except Exception as exc:
+        return jsonify({"error": f"Excel export failed: {exc}"}), 500
 
 
 if __name__ == "__main__":
