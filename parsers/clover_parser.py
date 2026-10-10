@@ -253,30 +253,39 @@ class CloverParser(BasePOSParser):
 
     def _parse_categories(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict[str, Any]]:
         """
-        Extract unique categories from the Categories sheet.
+        Extract unique categories from the Categories sheet, including declared item sort order.
 
         Clover categories span multiple rows (one per sorted item).
         Forward-fill propagates Category ID and Category Name down all rows.
+        The sequence of rows in 'Item Sort Order' defines the screen layout order on POS.
         """
         id_col = col_map.get("category_id") or "Category ID"
         name_col = col_map.get("category_name") or "Category Name"
+        item_col = col_map.get("item_sort_order") or "Item Sort Order"
 
         df[id_col] = df[id_col].ffill()
         df[name_col] = df[name_col].ffill()
 
-        seen: set[str] = set()
         categories: list[dict[str, Any]] = []
 
-        for _, row in df.iterrows():
-            cat_name = self.safe_str(row.get(name_col))
-            cat_id = self.safe_str(row.get(id_col))
-            if not cat_name or cat_name in seen:
+        for (cat_id, cat_name), group in df.groupby([id_col, name_col], sort=False):
+            cat_id_str = self.safe_str(cat_id)
+            cat_name_str = self.safe_str(cat_name)
+            if not cat_name_str:
                 continue
-            seen.add(cat_name)
+
+            item_order: list[str] = []
+            if item_col in group.columns:
+                for val in group[item_col]:
+                    item_name = self.safe_str(val)
+                    if item_name and item_name not in item_order:
+                        item_order.append(item_name)
+
             categories.append({
-                "id": cat_id,
-                "name": cat_name,
+                "id": cat_id_str,
+                "name": cat_name_str,
                 "alt_name": None,
+                "item_sort_order": item_order,
             })
 
         return categories

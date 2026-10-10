@@ -199,6 +199,7 @@ def convert_to_tree(
     # Step 2: Initialize Category Nodes in declared sequence
     # ------------------------------------------------------------------
     category_nodes: dict[str, dict] = {}
+    category_sort_orders: dict[str, list[str]] = {}
     raw_categories = pos_dict.get("categories", [])
 
     for cat in raw_categories:
@@ -209,6 +210,9 @@ def convert_to_tree(
         cat_details: dict[str, Any] = {}
         if cat.get("menu_name"):
             cat_details["menu_name"] = cat["menu_name"]
+        if cat.get("item_sort_order"):
+            cat_details["item_sort_order"] = list(cat["item_sort_order"])
+            category_sort_orders[c_name] = list(cat["item_sort_order"])
 
         cat_node = build_node(
             node_id=f"cat_{c_id}",
@@ -283,6 +287,18 @@ def convert_to_tree(
         cat_name = item.get("category", "Uncategorized")
         parent_cat = get_or_create_category(cat_name)
         parent_cat["children"].append(item_node)
+
+    # ------------------------------------------------------------------
+    # Step 3.5: Apply Item Sort Order within each Category
+    # ------------------------------------------------------------------
+    for c_name, c_node in category_nodes.items():
+        sort_order = category_sort_orders.get(c_name)
+        if sort_order:
+            # Order items by index in sort_order; items not in sort_order follow at the end
+            order_index = {name.strip().lower(): idx for idx, name in enumerate(sort_order)}
+            c_node["children"].sort(
+                key=lambda itm: order_index.get(str(itm.get("name", "")).strip().lower(), 999999)
+            )
 
     # ------------------------------------------------------------------
     # Step 4: Construct Level 0 Root Node
