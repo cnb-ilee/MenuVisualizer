@@ -362,6 +362,7 @@ class KwickPOSParser(BasePOSParser):
         In KwickPOS, rows are NOT row-spanned. Each row is a modifier option linked
         to the Group ID / Group Name on that same row.
         """
+        id_col = col_map.get("id") or "KwickPOS-ID"
         gid_col = col_map.get("group_id") or "Group ID"
         gname_col = col_map.get("group_name") or "Group Name"
         galt_col = col_map.get("group_alt_name")
@@ -397,7 +398,9 @@ class KwickPOSParser(BasePOSParser):
             mod_name = self.clean_kwick_text(row.get(mod_col))
             if mod_name:
                 mod_alt = self.clean_kwick_text(row.get(mod_alt_col)) if mod_alt_col else None
+                choice_id = self._to_int_or_none(row.get(id_col)) if id_col in df.columns else None
                 groups[group_name]["modifiers"].append({
+                    "id": choice_id,
                     "name": mod_name,
                     "alt_name": mod_alt or None,
                     "price": self.safe_float(row.get(price_col)) if price_col else 0.0,

@@ -178,7 +178,11 @@ def convert_to_tree(
         # Build Level 4: Modifier Nodes (leaf choices)
         for idx, mod in enumerate(group_data.get("modifiers", [])):
             m_name = mod.get("name", "Option")
-            m_id = f"mod_{_slugify(m_name)}_{idx}"
+            raw_mod_id = mod.get("id")
+            if raw_mod_id is not None and str(raw_mod_id).strip():
+                m_id = f"mod_{raw_mod_id}"
+            else:
+                m_id = f"mod_{_slugify(m_name)}_{idx}"
             m_node = build_node(
                 node_id=m_id,
                 name=m_name,

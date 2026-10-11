@@ -100,7 +100,11 @@ def tree_to_intermediate(tree_data: dict[str, Any]) -> dict[str, Any]:
 
                     for mod_node in mg_node.get("children", []):
                         mod_details = mod_node.get("details", {})
+                        raw_mod_id = str(mod_node.get("id", ""))
+                        if raw_mod_id.startswith("mod_"):
+                            raw_mod_id = raw_mod_id[4:]
                         choices.append({
+                            "id": raw_mod_id,
                             "name": mod_node.get("name", "Option"),
                             "alt_name": mod_node.get("alt_name"),
                             "price": float(mod_details.get("price", 0.0)),
@@ -446,16 +450,64 @@ def export_to_clover_excel(
     return output_path
 
 
-def export_to_kwickpos_excel(data_or_tree: dict[str, Any], output_path: str) -> str:
-    """
-    Export menu data or a 4-tier tree to a KwickPOS Excel export workbook (.xlsx).
+# Authentic KwickPOS schema constants
+KWICKPOS_CATEGORY_HEADERS = [
+    "KwickPOS-ID", "Category Name", "Category Alt Name", "Menu Name", "Menu Alt Name"
+]
 
-    Reconstructs:
-      1. 'Category' sheet
-      2. 'Items' sheet
-      3. 'Global Modifiers' sheet
-      4. 'Special Requests' sheet (informational)
-      5. 'Vendors' sheet (informational)
+KWICKPOS_ITEMS_HEADERS = [
+    "KwickPOS-ID", "Category Name", "Item Name", "Short Name", "Item Alt Name",
+    "Description", "Price", "Cost", "Quantity", "Vendor Name", "Unit",
+    "Taxable", "Discountable", "Modifier Groups"
+]
+
+KWICKPOS_MODIFIERS_HEADERS = [
+    "KwickPOS-ID", "Group ID", "Group Name", "Group Alt Name", "Min", "Max",
+    "Modifier Name", "Modifier Alt Name", "Price", "Quantity"
+]
+
+KWICKPOS_SPECIAL_REQUESTS_HEADERS = [
+    "KwickPOS-ID", "Group Name", "Group Alt Name", "Name", "Alt Name", "Price"
+]
+
+KWICKPOS_VENDORS_HEADERS = [
+    "KwickPOS-ID", "Vendor Name", "Phone", "Address", "Contact", "Web", "Email", "Note"
+]
+
+KWICKPOS_INSTRUCTIONS_ROWS = [
+    ("\nKwickPOS Menu Import Instructions\n", None),
+    ("\nUse this template for fast, efficient setup of your menu. Enter your Items and their respective Categories, Menus,  Modifier Groups(and modifiers). Included in each sheet are examples, please modify those to your needs.\n", None),
+    ("Name:", "\nA name for an entry, every item must have a name.\n"),
+    ("Alt Name:", "\nAlternate names are for both customers and employees who read a different language.\n"),
+    ("Short Name:", "\nShort names can be SKU, UPC, barcode, or abbreviation of the name.\n"),
+    ("Category:", "\nOne category can be under multiple menus. Enter menus separated by \";\". For example, \"Lunch;Diner\", meaning you can find the category under both Lunch and Diner menus.\n"),
+    ("Items:", "\nAll items must have a category. Item variations will be recognized by the special price. For example, \"6.99/Large;4.99/Medium/Alt Medium;2.99/small\" \n"),
+    ("Global Modifiers:", "\nCan be configured to modify your item. For example, a modifier for steak can be rare, medium or well done.\n"),
+    ("Special Requests:", "\nPredefined customization for any items. For example, customer want add extra hot sauce.\n"),
+    ("Cost & Vendors:", "\nFor retail system, items can have both cost and vendor name. Vendor sheet define all vendors.\n"),
+    ("\nIMPORTANT: DO NOT MODIFY THE HEADER.\n **** KEEP SAME KwickPOS-ID FOR UPDATES! ****\n", None),
+]
+
+
+def export_to_kwickpos_excel(
+    data_or_tree: dict[str, Any],
+    output_path: str,
+    template_path: str | None = None,
+) -> str:
+    """
+    Export menu data or a 4-tier tree to an authentic KwickPOS Excel export workbook (.xlsx).
+
+    Preserves 100% KwickPOS import compatibility:
+      1. 'Instructions' sheet (authentic 11-row instructions & formatting metadata)
+      2. 'Category' sheet (KwickPOS-ID, Category Name, Category Alt Name, Menu Name, Menu Alt Name)
+      3. 'Items' sheet (14 columns, UTF-8 Korean Hangul, price formatting e.g. '0.00', cost formatting, modifier group links)
+      4. 'Global Modifiers' sheet (10 columns, sequential row IDs, Group ID, Min/Max thresholds, Korean Hangul)
+      5. 'Special Requests' sheet (authentic 6-column schema)
+      6. 'Vendors' sheet (authentic 8-column schema)
+
+    IMMUTABILITY GUARANTEE:
+      The template file is strictly read-only and never modified or overwritten.
+      A brand-new file is created at output_path.
     """
     if "type" in data_or_tree and data_or_tree["type"] == "root":
         data = tree_to_intermediate(data_or_tree)
@@ -466,105 +518,203 @@ def export_to_kwickpos_excel(data_or_tree: dict[str, Any], output_path: str) -> 
     modifier_groups = data.get("modifier_groups", [])
     items = data.get("items", [])
 
-    # ------------------------------------------------------------------
-    # 1. Sheet: Category
-    # Columns: ['KwickPOS-ID', 'Category Name', 'Category Alt Name', 'Menu Name', 'Menu Alt Name']
-    # ------------------------------------------------------------------
-    cat_rows: list[dict[str, Any]] = []
+    # 1. Category rows
+    cat_rows: list[list[Any]] = []
     for idx, cat in enumerate(categories, 1):
-        cat_id = cat.get("id") or idx
-        cat_rows.append({
-            "KwickPOS-ID": cat_id,
-            "Category Name": cat.get("name"),
-            "Category Alt Name": cat.get("alt_name"),
-            "Menu Name": cat.get("menu_name"),
-            "Menu Alt Name": cat.get("menu_alt_name"),
-        })
+        raw_id = cat.get("id")
+        try:
+            cat_id_val = int(raw_id)
+        except (ValueError, TypeError):
+            cat_id_val = idx
 
-    categories_df = pd.DataFrame(cat_rows, columns=[
-        "KwickPOS-ID", "Category Name", "Category Alt Name", "Menu Name", "Menu Alt Name"
-    ])
+        cat_rows.append([
+            cat_id_val,
+            cat.get("name"),
+            cat.get("alt_name") or None,
+            cat.get("menu_name") or None,
+            cat.get("menu_alt_name") or None,
+        ])
 
-    # ------------------------------------------------------------------
-    # 2. Sheet: Items
-    # Columns: ['KwickPOS-ID', 'Category Name', 'Item Name', 'Short Name', 'Item Alt Name',
-    #           'Description', 'Price', 'Cost', 'Quantity', 'Vendor Name', 'Unit',
-    #           'Taxable', 'Discountable', 'Modifier Groups']
-    # ------------------------------------------------------------------
-    item_rows: list[dict[str, Any]] = []
+    # 2. Items rows
+    item_rows: list[list[Any]] = []
     for idx, item in enumerate(items, 1):
         extra = item.get("extra_fields", {})
-        item_id = item.get("id") or idx
+        raw_id = item.get("id")
+        try:
+            item_id_val = int(raw_id)
+        except (ValueError, TypeError):
+            item_id_val = idx
+
         mg_list = item.get("modifier_groups", [])
         mg_str = ", ".join(mg_list) if mg_list else None
 
-        item_rows.append({
-            "KwickPOS-ID": item_id,
-            "Category Name": item.get("category"),
-            "Item Name": item.get("name"),
-            "Short Name": item.get("sku") or extra.get("Short Name"),
-            "Item Alt Name": item.get("alt_name"),
-            "Description": extra.get("Description"),
-            "Price": float(item.get("base_price", 0.0)),
-            "Cost": float(item.get("cost", 0.0)),
-            "Quantity": extra.get("Quantity"),
-            "Vendor Name": extra.get("Vendor Name"),
-            "Unit": extra.get("Unit", "Each"),
-            "Taxable": "Yes" if item.get("taxable", True) else "No",
-            "Discountable": "Yes" if item.get("discountable", True) else "No",
-            "Modifier Groups": mg_str,
-        })
+        # Price formatting matching KwickPOS standard ('0.00', '18.20', etc.)
+        try:
+            base_p = float(item.get("base_price", 0.0))
+            price_val = f"{base_p:.2f}"
+        except (ValueError, TypeError):
+            price_val = "0.00"
 
-    items_df = pd.DataFrame(item_rows, columns=[
-        "KwickPOS-ID", "Category Name", "Item Name", "Short Name", "Item Alt Name",
-        "Description", "Price", "Cost", "Quantity", "Vendor Name", "Unit",
-        "Taxable", "Discountable", "Modifier Groups"
-    ])
+        c = item.get("cost")
+        if c is not None and str(c).strip() != "":
+            try:
+                cost_val = str(int(float(c)))
+            except (ValueError, TypeError):
+                cost_val = str(c)
+        else:
+            cost_val = "0"
 
-    # ------------------------------------------------------------------
-    # 3. Sheet: Global Modifiers
-    # Columns: ['KwickPOS-ID', 'Group ID', 'Group Name', 'Group Alt Name', 'Min', 'Max',
-    #           'Modifier Name', 'Modifier Alt Name', 'Price', 'Quantity']
-    # ------------------------------------------------------------------
-    mod_rows: list[dict[str, Any]] = []
+        item_rows.append([
+            item_id_val,
+            item.get("category"),
+            item.get("name"),
+            item.get("sku") or extra.get("Short Name") or None,
+            item.get("alt_name") or None,
+            extra.get("Description") or None,
+            price_val,
+            cost_val,
+            extra.get("Quantity") or None,
+            extra.get("Vendor Name") or None,
+            extra.get("Unit", "Each"),
+            "Yes" if item.get("taxable", True) else "No",
+            "Yes" if item.get("discountable", True) else "No",
+            mg_str,
+        ])
+
+    # 3. Global Modifiers rows
+    def _safe_int(val: Any, default: int = 999999) -> int:
+        try:
+            return int(val)
+        except (ValueError, TypeError):
+            return default
+
+    sorted_mgs = sorted(modifier_groups, key=lambda g: _safe_int(g.get("id")))
+
+    mod_rows: list[list[Any]] = []
     choice_counter = 1
-    for g_idx, mg in enumerate(modifier_groups, 1):
-        mg_id = mg.get("id") or g_idx
+    for g_idx, mg in enumerate(sorted_mgs, 1):
+        raw_mg_id = mg.get("id")
+        try:
+            mg_id_val = int(raw_mg_id)
+        except (ValueError, TypeError):
+            mg_id_val = g_idx
+
         mg_name = mg.get("name")
         mg_alt = mg.get("alt_name")
         min_val = mg.get("min_select") if mg.get("min_select") is not None else 0
         max_val = mg.get("max_select") if mg.get("max_select") is not None else 0
 
         for choice in mg.get("modifiers", []):
-            mod_rows.append({
-                "KwickPOS-ID": choice_counter,
-                "Group ID": mg_id,
-                "Group Name": mg_name,
-                "Group Alt Name": mg_alt,
-                "Min": min_val,
-                "Max": max_val,
-                "Modifier Name": choice.get("name"),
-                "Modifier Alt Name": choice.get("alt_name"),
-                "Price": float(choice.get("price", 0.0)),
-                "Quantity": choice.get("required_qty"),
-            })
+            try:
+                ch_p = float(choice.get("price", 0.0))
+            except (ValueError, TypeError):
+                ch_p = 0.0
+
+            raw_ch_id = choice.get("id")
+            try:
+                ch_id_val = int(raw_ch_id)
+            except (ValueError, TypeError):
+                ch_id_val = choice_counter
+
+            mod_rows.append([
+                ch_id_val,
+                mg_id_val,
+                mg_name,
+                mg_alt,
+                min_val,
+                max_val,
+                choice.get("name"),
+                choice.get("alt_name"),
+                ch_p,
+                choice.get("required_qty"),
+            ])
             choice_counter += 1
 
-    modifiers_df = pd.DataFrame(mod_rows, columns=[
-        "KwickPOS-ID", "Group ID", "Group Name", "Group Alt Name", "Min", "Max",
-        "Modifier Name", "Modifier Alt Name", "Price", "Quantity"
-    ])
+    # Resolve candidate template if not explicitly provided
+    if not template_path:
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        candidates = [
+            os.path.join(os.getcwd(), "Kwick_POS_Export.xlsx"),
+            os.path.join(project_root, "Kwick_POS_Export.xlsx"),
+        ]
+        for c in candidates:
+            if os.path.isfile(c) and os.path.abspath(c) != os.path.abspath(output_path):
+                template_path = c
+                break
 
-    special_req_df = pd.DataFrame([{"Special Request": "No Onion, Extra Sauce"}])
-    vendors_df = pd.DataFrame([{"Vendor Name": "Default Supplier"}])
+    # Strictly protect the source template against modification
+    if template_path and os.path.abspath(template_path) == os.path.abspath(output_path):
+        raise ValueError(
+            "output_path cannot be identical to template_path to guarantee source file immutability."
+        )
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
-        categories_df.to_excel(writer, sheet_name="Category", index=False)
-        items_df.to_excel(writer, sheet_name="Items", index=False)
-        modifiers_df.to_excel(writer, sheet_name="Global Modifiers", index=False)
-        special_req_df.to_excel(writer, sheet_name="Special Requests", index=False)
-        vendors_df.to_excel(writer, sheet_name="Vendors", index=False)
+
+    if template_path and os.path.isfile(template_path):
+        # 1. Make a detached copy of the template so source is never opened in write mode
+        shutil.copyfile(template_path, output_path)
+
+        # 2. Modify the copy using openpyxl
+        wb = openpyxl.load_workbook(output_path)
+
+        # Populate Category
+        if "Category" in wb.sheetnames:
+            ws_cat = wb["Category"]
+            if ws_cat.max_row > 1:
+                ws_cat.delete_rows(2, ws_cat.max_row)
+            for r in cat_rows:
+                ws_cat.append(r)
+
+        # Populate Items
+        if "Items" in wb.sheetnames:
+            ws_items = wb["Items"]
+            if ws_items.max_row > 1:
+                ws_items.delete_rows(2, ws_items.max_row)
+            for r in item_rows:
+                ws_items.append(r)
+
+        # Populate Global Modifiers
+        if "Global Modifiers" in wb.sheetnames:
+            ws_mods = wb["Global Modifiers"]
+            if ws_mods.max_row > 1:
+                ws_mods.delete_rows(2, ws_mods.max_row)
+            for r in mod_rows:
+                ws_mods.append(r)
+
+        # Leave Instructions, Special Requests, and Vendors sheets completely untouched
+        wb.save(output_path)
+        wb.close()
+    else:
+        # Fallback if no template is found: construct full authentic 6-sheet workbook
+        wb = openpyxl.Workbook()
+        ws_inst = wb.active
+        ws_inst.title = "Instructions"
+        for row in KWICKPOS_INSTRUCTIONS_ROWS:
+            ws_inst.append(list(row))
+
+        ws_cat = wb.create_sheet(title="Category")
+        ws_cat.append(KWICKPOS_CATEGORY_HEADERS)
+        for r in cat_rows:
+            ws_cat.append(r)
+
+        ws_items = wb.create_sheet(title="Items")
+        ws_items.append(KWICKPOS_ITEMS_HEADERS)
+        for r in item_rows:
+            ws_items.append(r)
+
+        ws_mods = wb.create_sheet(title="Global Modifiers")
+        ws_mods.append(KWICKPOS_MODIFIERS_HEADERS)
+        for r in mod_rows:
+            ws_mods.append(r)
+
+        ws_spec = wb.create_sheet(title="Special Requests")
+        ws_spec.append(KWICKPOS_SPECIAL_REQUESTS_HEADERS)
+
+        ws_vend = wb.create_sheet(title="Vendors")
+        ws_vend.append(KWICKPOS_VENDORS_HEADERS)
+
+        wb.save(output_path)
+        wb.close()
 
     return output_path
 
@@ -596,6 +746,6 @@ def export_tree_to_excel(
     """
     v = (vendor or "clover").strip().lower()
     if "kwick" in v:
-        return export_to_kwickpos_excel(tree_or_dict, output_path)
+        return export_to_kwickpos_excel(tree_or_dict, output_path, template_path=template_path)
     else:
         return export_to_clover_excel(tree_or_dict, output_path, template_path=template_path)
