@@ -22,6 +22,10 @@
     selectedNode: null,
     searchQuery: "",
     systems: [],
+    cashDiscount: {
+      enabled: false,
+      percentage: 4.0,
+    },
   };
 
   // DOM Elements Cache
@@ -55,6 +59,11 @@
     statKr: document.getElementById("stat-kr"),
     searchCount: document.getElementById("search-count"),
     searchMatches: document.getElementById("search-matches"),
+    toggleCashDiscount: document.getElementById("toggle-cash-discount"),
+    cashDiscountContainer: document.getElementById("cash-discount-container"),
+    cashDiscountPct: document.getElementById("cash-discount-pct"),
+    statCashDiscountPill: document.getElementById("stat-cash-discount-pill"),
+    statCashDiscountVal: document.getElementById("stat-cash-discount-val"),
     toastContainer: document.getElementById("toast-container"),
     btnExportExcel: document.getElementById("btn-export-excel"),
     btnBannerExport: document.getElementById("btn-banner-export"),
@@ -74,6 +83,7 @@
   // ------------------------------------------------------------------
 
   async function init() {
+    loadCashDiscountSettings();
     bindEvents();
     setupDragAndDrop();
     await loadPosSystems();
@@ -205,6 +215,122 @@
       elements.formatCardKwickpos.addEventListener("click", () => {
         setExportFormat("kwickpos");
       });
+    }
+
+    // Cash Discount Dual Pricing Listeners
+    if (elements.toggleCashDiscount) {
+      elements.toggleCashDiscount.addEventListener("change", (e) => {
+        state.cashDiscount.enabled = e.target.checked;
+        if (elements.cashDiscountContainer) {
+          elements.cashDiscountContainer.style.display = state.cashDiscount.enabled ? "inline-flex" : "none";
+        }
+        saveCashDiscountSettings();
+        updateCashDiscountStatPill();
+        refreshTreePriceDisplays();
+        showToast(
+          state.cashDiscount.enabled
+            ? `Cash Discount enabled: Card prices shown (+${state.cashDiscount.percentage.toFixed(1)}%)`
+            : "Cash Discount disabled: Base cash prices shown",
+          "info"
+        );
+      });
+    }
+
+    if (elements.cashDiscountPct) {
+      const handlePctChange = () => {
+        let val = parseFloat(elements.cashDiscountPct.value);
+        if (isNaN(val) || val < 0) val = 0.0;
+        if (val > 100) val = 100.0;
+        state.cashDiscount.percentage = val;
+        saveCashDiscountSettings();
+        updateCashDiscountStatPill();
+        refreshTreePriceDisplays();
+      };
+      elements.cashDiscountPct.addEventListener("input", handlePctChange);
+      elements.cashDiscountPct.addEventListener("change", handlePctChange);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 1.2. Cash Discount / Dual Pricing Settings & Calculations
+  // ------------------------------------------------------------------
+
+  function loadCashDiscountSettings() {
+    try {
+      const saved = localStorage.getItem("menuviz_cash_discount");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        state.cashDiscount.enabled = Boolean(parsed.enabled);
+        if (typeof parsed.percentage === "number" && !isNaN(parsed.percentage) && parsed.percentage >= 0) {
+          state.cashDiscount.percentage = parsed.percentage;
+        }
+      }
+    } catch (_) {}
+
+    if (elements.toggleCashDiscount) {
+      elements.toggleCashDiscount.checked = state.cashDiscount.enabled;
+    }
+    if (elements.cashDiscountContainer) {
+      elements.cashDiscountContainer.style.display = state.cashDiscount.enabled ? "inline-flex" : "none";
+    }
+    if (elements.cashDiscountPct) {
+      elements.cashDiscountPct.value = state.cashDiscount.percentage;
+    }
+    updateCashDiscountStatPill();
+  }
+
+  function saveCashDiscountSettings() {
+    try {
+      localStorage.setItem("menuviz_cash_discount", JSON.stringify(state.cashDiscount));
+    } catch (_) {}
+  }
+
+  function updateCashDiscountStatPill() {
+    if (!elements.statCashDiscountPill || !elements.statCashDiscountVal) return;
+    if (state.cashDiscount.enabled) {
+      elements.statCashDiscountPill.style.display = "inline-flex";
+      elements.statCashDiscountVal.textContent = `+${state.cashDiscount.percentage.toFixed(1)}%`;
+      elements.statCashDiscountPill.title = `Cash Discount active: Card price = Cash price + ${state.cashDiscount.percentage.toFixed(1)}%`;
+    } else {
+      elements.statCashDiscountPill.style.display = "none";
+    }
+  }
+
+  function calculateCardPrice(cashPrice) {
+    if (typeof cashPrice !== "number" || isNaN(cashPrice)) return 0.0;
+    const rate = 1 + (state.cashDiscount.percentage / 100);
+    return Math.round(cashPrice * rate * 100) / 100;
+  }
+
+  function refreshTreePriceDisplays() {
+    if (!state.treeData) return;
+
+    // Preserve IDs of currently opened <details> elements
+    const openNodeIds = new Set();
+    elements.treeContainer.querySelectorAll(".tree-node").forEach((nodeEl) => {
+      const details = nodeEl.querySelector(":scope > details");
+      if (details && details.open && nodeEl.dataset.nodeId) {
+        openNodeIds.add(nodeEl.dataset.nodeId);
+      }
+    });
+
+    // Re-render tree without resetting default expansion
+    renderTree(state.treeData, false);
+
+    // Restore expanded details
+    openNodeIds.forEach((id) => {
+      const nodeEl = elements.treeContainer.querySelector(`.tree-node[data-node-id="${id}"] > details`);
+      if (nodeEl) nodeEl.open = true;
+    });
+
+    // Restore selected node styling & inspector view
+    if (state.selectedNode) {
+      const selectedEl = elements.treeContainer.querySelector(`.tree-node[data-node-id="${state.selectedNode.id}"]`);
+      if (selectedEl) {
+        const target = selectedEl.querySelector(":scope > details > summary") || selectedEl.querySelector(":scope > .tree-leaf") || selectedEl;
+        target.classList.add("selected");
+      }
+      renderInspector(state.selectedNode);
     }
   }
 
@@ -611,7 +737,7 @@
   // 3. Tree Rendering Engine
   // ------------------------------------------------------------------
 
-  function renderTree(rootNode) {
+  function renderTree(rootNode, defaultOpen = true) {
     elements.treeContainer.innerHTML = "";
     if (!rootNode || !rootNode.children || rootNode.children.length === 0) {
       showEmptyState("The selected POS export does not contain any categories.");
@@ -628,23 +754,41 @@
 
     elements.treeContainer.appendChild(fragment);
 
-    // Expand top-level categories by default for easy initial browsing
-    const topCategories = elements.treeContainer.querySelectorAll(":scope > .tree-node > details");
-    topCategories.forEach((catDetails, idx) => {
-      if (idx < 3) catDetails.open = true; // Open first 3 categories
-    });
+    // Expand top-level categories by default for easy initial browsing (if defaultOpen)
+    if (defaultOpen) {
+      const topCategories = elements.treeContainer.querySelectorAll(":scope > .tree-node > details");
+      topCategories.forEach((catDetails, idx) => {
+        if (idx < 3) catDetails.open = true; // Open first 3 categories
+      });
+    }
   }
 
   function createPricePill(node) {
     if (!node || !node.details) return null;
 
+    const cdActive = state.cashDiscount.enabled;
+    const cdPct = state.cashDiscount.percentage;
+
     // 1. For Item nodes: print base price if it exists (> 0). If it does not, do not print it.
     if (typeof node.details.base_price === "number" && node.details.base_price > 0) {
-      const pricePill = document.createElement("span");
-      pricePill.className = "node-price-pill";
-      pricePill.textContent = `$${node.details.base_price.toFixed(2)}`;
-      pricePill.title = `Base Price: $${node.details.base_price.toFixed(2)}`;
-      return pricePill;
+      const cashBase = node.details.base_price;
+      const pill = document.createElement("span");
+
+      if (cdActive) {
+        const cardBase = calculateCardPrice(cashBase);
+        pill.className = "node-price-pill node-dual-price-pill";
+        pill.innerHTML = `
+          <span class="cash-price" title="Base Cash Price">&dollar;${cashBase.toFixed(2)}</span>
+          <span class="card-price-divider">/</span>
+          <span class="card-price" title="Credit Card Price (+${cdPct.toFixed(1)}%)">💳 &dollar;${cardBase.toFixed(2)}</span>
+        `;
+        pill.title = `Cash: $${cashBase.toFixed(2)} | Card (+${cdPct.toFixed(1)}%): $${cardBase.toFixed(2)}`;
+      } else {
+        pill.className = "node-price-pill";
+        pill.textContent = `$${cashBase.toFixed(2)}`;
+        pill.title = `Base Price: $${cashBase.toFixed(2)}`;
+      }
+      return pill;
     }
 
     // 2. For Modifier / Choice nodes:
@@ -652,24 +796,47 @@
     const hasPriceField = (typeof node.details.price === "number");
 
     if (isModifier || hasPriceField) {
-      const modPrice = (hasPriceField && node.details.price > 0) ? node.details.price : 0.0;
+      const modCashPrice = (hasPriceField && node.details.price > 0) ? node.details.price : 0.0;
       const groupHasPricedChoice = Boolean(node.groupHasPricedChoice);
       const itemBasePrice = typeof node.parentItemBasePrice === "number" ? node.parentItemBasePrice : null;
 
       // Show price if:
       // a) Choice has a surcharge (> 0)
       // b) OR at least one other choice in the same group has a price (> 0), so $0 options remain visible with final price
-      if (modPrice > 0 || groupHasPricedChoice) {
+      if (modCashPrice > 0 || groupHasPricedChoice) {
         const pill = document.createElement("span");
-        pill.className = "node-price-pill node-mod-price-pill";
 
-        if (itemBasePrice !== null) {
-          const finalPrice = itemBasePrice + modPrice;
-          pill.innerHTML = `+&dollar;${modPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${finalPrice.toFixed(2)})</span>`;
-          pill.title = `Option: +$${modPrice.toFixed(2)} | Final Item Price: $${finalPrice.toFixed(2)} (Base $${itemBasePrice.toFixed(2)} + $${modPrice.toFixed(2)})`;
+        if (cdActive) {
+          const modCardPrice = calculateCardPrice(modCashPrice);
+          pill.className = "node-price-pill node-mod-price-pill node-dual-price-pill node-mod-dual-pill";
+
+          if (itemBasePrice !== null) {
+            const finalCash = itemBasePrice + modCashPrice;
+            const finalCard = calculateCardPrice(finalCash);
+            pill.innerHTML = `
+              <span class="cash-price">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${finalCash.toFixed(2)})</span></span>
+              <span class="card-price-divider">/</span>
+              <span class="card-price" title="Card Option & Final (+${cdPct.toFixed(1)}%)">💳 +&dollar;${modCardPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${finalCard.toFixed(2)})</span></span>
+            `;
+            pill.title = `Cash: +$${modCashPrice.toFixed(2)} (Total $${finalCash.toFixed(2)}) | Card (+${cdPct.toFixed(1)}%): +$${modCardPrice.toFixed(2)} (Total $${finalCard.toFixed(2)})`;
+          } else {
+            pill.innerHTML = `
+              <span class="cash-price">+&dollar;${modCashPrice.toFixed(2)}</span>
+              <span class="card-price-divider">/</span>
+              <span class="card-price" title="Card Option (+${cdPct.toFixed(1)}%)">💳 +&dollar;${modCardPrice.toFixed(2)}</span>
+            `;
+            pill.title = `Option Surcharge: Cash +$${modCashPrice.toFixed(2)} | Card (+${cdPct.toFixed(1)}%): +$${modCardPrice.toFixed(2)}`;
+          }
         } else {
-          pill.textContent = `+$${modPrice.toFixed(2)}`;
-          pill.title = `Option Surcharge: +$${modPrice.toFixed(2)}`;
+          pill.className = "node-price-pill node-mod-price-pill";
+          if (itemBasePrice !== null) {
+            const finalPrice = itemBasePrice + modCashPrice;
+            pill.innerHTML = `+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${finalPrice.toFixed(2)})</span>`;
+            pill.title = `Option: +$${modCashPrice.toFixed(2)} | Final Item Price: $${finalPrice.toFixed(2)} (Base $${itemBasePrice.toFixed(2)} + $${modCashPrice.toFixed(2)})`;
+          } else {
+            pill.textContent = `+$${modCashPrice.toFixed(2)}`;
+            pill.title = `Option Surcharge: +$${modCashPrice.toFixed(2)}`;
+          }
         }
         return pill;
       }
@@ -1033,6 +1200,38 @@
 
         priceSection.appendChild(grid);
 
+        // Cash Discount Dual Pricing Card for Items
+        if (state.cashDiscount.enabled && hasBasePrice) {
+          const cdPct = state.cashDiscount.percentage;
+          const cashBase = details.base_price;
+          const cardBase = calculateCardPrice(cashBase);
+          const diff = Math.round((cardBase - cashBase) * 100) / 100;
+
+          const cdDiv = document.createElement("div");
+          cdDiv.className = "inspector-cash-discount-box";
+          cdDiv.innerHTML = `
+            <div class="inspector-cash-discount-title">
+              <span>💳 Cash Discount / Dual Pricing Breakdown</span>
+              <span class="badge" style="background: #10b981; font-size: 0.68rem;">+${cdPct.toFixed(1)}%</span>
+            </div>
+            <div class="inspector-cash-discount-grid">
+              <div class="inspector-cd-item">
+                <span class="inspector-cd-label">Base Cash Price</span>
+                <span class="inspector-cd-val">&dollar;${cashBase.toFixed(2)}</span>
+              </div>
+              <div class="inspector-cd-item highlight-card">
+                <span class="inspector-cd-label">Credit Card Price (+${cdPct.toFixed(1)}%)</span>
+                <span class="inspector-cd-val card-val">💳 &dollar;${cardBase.toFixed(2)}</span>
+              </div>
+              <div class="inspector-cd-item">
+                <span class="inspector-cd-label">Card Adjustment</span>
+                <span class="inspector-cd-val" style="color: #64748b;">+&dollar;${diff.toFixed(2)}</span>
+              </div>
+            </div>
+          `;
+          priceSection.appendChild(cdDiv);
+        }
+
         // Multi-Channel Revenue Vectors: only when base_price exists and is > 0
         if (details.pricing_vectors && hasBasePrice) {
           const pv = details.pricing_vectors;
@@ -1101,6 +1300,49 @@
           </div>
         `;
         priceSection.appendChild(grid);
+
+        // Cash Discount Dual Pricing Card for Modifier Choice
+        if (state.cashDiscount.enabled) {
+          const cdPct = state.cashDiscount.percentage;
+          const modCard = calculateCardPrice(modPrice);
+
+          let finalCdHtml = "";
+          if (itemBasePrice !== null) {
+            const finalCash = itemBasePrice + modPrice;
+            const finalCard = calculateCardPrice(finalCash);
+            finalCdHtml = `
+              <div class="inspector-cd-item">
+                <span class="inspector-cd-label">Final Item (Cash)</span>
+                <span class="inspector-cd-val">&dollar;${finalCash.toFixed(2)}</span>
+              </div>
+              <div class="inspector-cd-item highlight-card">
+                <span class="inspector-cd-label">Final Item (Card +${cdPct.toFixed(1)}%)</span>
+                <span class="inspector-cd-val card-val">💳 &dollar;${finalCard.toFixed(2)}</span>
+              </div>
+            `;
+          }
+
+          const cdDiv = document.createElement("div");
+          cdDiv.className = "inspector-cash-discount-box";
+          cdDiv.innerHTML = `
+            <div class="inspector-cash-discount-title">
+              <span>💳 Cash Discount / Dual Pricing Option Breakdown</span>
+              <span class="badge" style="background: #10b981; font-size: 0.68rem;">+${cdPct.toFixed(1)}%</span>
+            </div>
+            <div class="inspector-cash-discount-grid">
+              <div class="inspector-cd-item">
+                <span class="inspector-cd-label">Option Surcharge (Cash)</span>
+                <span class="inspector-cd-val">+&dollar;${modPrice.toFixed(2)}</span>
+              </div>
+              <div class="inspector-cd-item highlight-card">
+                <span class="inspector-cd-label">Option Surcharge (Card)</span>
+                <span class="inspector-cd-val card-val">💳 +&dollar;${modCard.toFixed(2)}</span>
+              </div>
+              ${finalCdHtml}
+            </div>
+          `;
+          priceSection.appendChild(cdDiv);
+        }
       }
 
       card.appendChild(priceSection);
