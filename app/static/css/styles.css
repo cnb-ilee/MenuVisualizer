@@ -713,10 +713,10 @@ details[open] > summary > .tree-chevron {
 }
 
 .node-dual-price-pill .card-price {
-  color: #1d4ed8;
-  font-weight: 700;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: #475569;
+  font-weight: 600;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
   padding: 0.05rem 0.35rem;
   border-radius: 3px;
   font-size: 0.78rem;
@@ -726,18 +726,18 @@ details[open] > summary > .tree-chevron {
 }
 
 .node-mod-dual-pill {
-  background: #f0f9ff;
-  border-color: #bae6fd;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
 }
 
 .node-mod-dual-pill .cash-price {
-  color: #0369a1;
+  color: #047857;
 }
 
 .node-mod-dual-pill .card-price {
-  color: #1e40af;
-  background: #ffffff;
-  border-color: #93c5fd;
+  color: #475569;
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
 /* Inspector Cash Discount Breakdown Card */

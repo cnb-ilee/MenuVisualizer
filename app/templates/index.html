@@ -52,16 +52,16 @@
           <button id="btn-clear-search" class="btn-icon" title="Clear search" style="display: none;">✕</button>
         </div>
 
-        <!-- Cash Discount / Dual Pricing Controls -->
-        <div class="control-group cash-discount-group" title="Add Cash Discount / Non-Cash Card Price adjustment">
+        <!-- Cash Discount / Original Price Controls -->
+        <div class="control-group cash-discount-group" title="Calculate Original Price = Current Price / (1 + % / 100)">
           <label class="cash-discount-toggle-label" for="toggle-cash-discount">
             <input type="checkbox" id="toggle-cash-discount">
-            <span class="cash-discount-label-text">💳 Cash Discount</span>
+            <span class="cash-discount-label-text">💵 Original Price</span>
           </label>
           <div class="cash-discount-input-container" id="cash-discount-container" style="display: none;">
-            <span class="cash-discount-prefix">+</span>
-            <input type="number" id="cash-discount-pct" value="4.0" min="0" max="100" step="0.1" class="cash-discount-input" title="Percentage increase for Card / Non-Cash price (e.g. 4.0%)">
-            <span class="cash-discount-suffix">%</span>
+            <span class="cash-discount-prefix">CD:</span>
+            <input type="number" id="cash-discount-pct" value="4.0" min="0" max="100" step="0.1" class="cash-discount-input" title="Cash discount percent (e.g. 4.0% means Original Price = Current / 1.04)">
+            <span class="cash-discount-suffix" id="cash-discount-divisor-label">% (÷1.04)</span>
           </div>
         </div>
 
@@ -116,7 +116,7 @@
       <div class="stat-pill" id="stat-audit-pill"><span class="stat-label">Audit Issues:</span> <strong id="stat-audit">0</strong></div>
       <div class="stat-pill" id="stat-kr-pill"><span class="stat-label">🇰🇷 Bilingual:</span> <strong id="stat-kr">0</strong></div>
       <div class="stat-pill stat-cash-discount-pill" id="stat-cash-discount-pill" style="display: none;">
-        <span class="stat-label">💳 Card Price:</span> <strong id="stat-cash-discount-val">+4.0%</strong>
+        <span class="stat-label">💵 Orig Price:</span> <strong id="stat-cash-discount-val">÷1.04</strong>
       </div>
       <div class="stat-pill search-results-pill" id="search-count" style="display: none;">
         <span>Matches found:</span> <strong id="search-matches">0</strong>

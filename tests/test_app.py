@@ -52,7 +52,9 @@ def run():
     results.append(check("HTML contains inspector pane", "id=\"inspector-content\"" in html_text))
     results.append(check("HTML contains cash discount toggle", "id=\"toggle-cash-discount\"" in html_text))
     results.append(check("HTML contains cash discount percentage input", "id=\"cash-discount-pct\"" in html_text))
+    results.append(check("HTML contains cash discount divisor label", "id=\"cash-discount-divisor-label\"" in html_text))
     results.append(check("HTML contains cash discount stat pill", "id=\"stat-cash-discount-pill\"" in html_text))
+    results.append(check("HTML has Original Price text in toggle", "Original Price" in html_text))
 
     # ── 2. Systems List API ───────────────────────────────────────────
     print("\n-- Systems List API (GET /api/pos-systems) --")

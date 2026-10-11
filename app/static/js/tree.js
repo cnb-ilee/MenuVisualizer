@@ -62,6 +62,7 @@
     toggleCashDiscount: document.getElementById("toggle-cash-discount"),
     cashDiscountContainer: document.getElementById("cash-discount-container"),
     cashDiscountPct: document.getElementById("cash-discount-pct"),
+    cashDiscountDivisorLabel: document.getElementById("cash-discount-divisor-label"),
     statCashDiscountPill: document.getElementById("stat-cash-discount-pill"),
     statCashDiscountVal: document.getElementById("stat-cash-discount-val"),
     toastContainer: document.getElementById("toast-container"),
@@ -229,8 +230,8 @@
         refreshTreePriceDisplays();
         showToast(
           state.cashDiscount.enabled
-            ? `Cash Discount enabled: Card prices shown (+${state.cashDiscount.percentage.toFixed(1)}%)`
-            : "Cash Discount disabled: Base cash prices shown",
+            ? `Original Price enabled: Current prices divided by ${(1 + state.cashDiscount.percentage / 100).toFixed(2)}`
+            : "Original Price disabled: Current menu prices shown",
           "info"
         );
       });
@@ -286,20 +287,25 @@
   }
 
   function updateCashDiscountStatPill() {
+    const divisor = 1 + (state.cashDiscount.percentage / 100);
+    if (elements.cashDiscountDivisorLabel) {
+      elements.cashDiscountDivisorLabel.textContent = `%(÷${divisor.toFixed(2)})`;
+    }
     if (!elements.statCashDiscountPill || !elements.statCashDiscountVal) return;
     if (state.cashDiscount.enabled) {
       elements.statCashDiscountPill.style.display = "inline-flex";
-      elements.statCashDiscountVal.textContent = `+${state.cashDiscount.percentage.toFixed(1)}%`;
-      elements.statCashDiscountPill.title = `Cash Discount active: Card price = Cash price + ${state.cashDiscount.percentage.toFixed(1)}%`;
+      elements.statCashDiscountVal.textContent = `÷${divisor.toFixed(2)}`;
+      elements.statCashDiscountPill.title = `Original Price active: Original Price = Current Menu Price ÷ ${divisor.toFixed(2)} (Cash Discount ${state.cashDiscount.percentage.toFixed(1)}%)`;
     } else {
       elements.statCashDiscountPill.style.display = "none";
     }
   }
 
-  function calculateCardPrice(cashPrice) {
-    if (typeof cashPrice !== "number" || isNaN(cashPrice)) return 0.0;
-    const rate = 1 + (state.cashDiscount.percentage / 100);
-    return Math.round(cashPrice * rate * 100) / 100;
+  function calculateOriginalPrice(currentPrice) {
+    if (typeof currentPrice !== "number" || isNaN(currentPrice)) return 0.0;
+    const divisor = 1 + (state.cashDiscount.percentage / 100);
+    if (divisor <= 0) return currentPrice;
+    return Math.round((currentPrice / divisor) * 100) / 100;
   }
 
   function refreshTreePriceDisplays() {
@@ -775,14 +781,15 @@
       const pill = document.createElement("span");
 
       if (cdActive) {
-        const cardBase = calculateCardPrice(cashBase);
+        const divisor = 1 + (cdPct / 100);
+        const origBase = calculateOriginalPrice(cashBase);
         pill.className = "node-price-pill node-dual-price-pill";
         pill.innerHTML = `
-          <span class="cash-price" title="Base Cash Price">&dollar;${cashBase.toFixed(2)}</span>
+          <span class="cash-price" title="Original Price (Current ÷ ${divisor.toFixed(2)})">💵 &dollar;${origBase.toFixed(2)}</span>
           <span class="card-price-divider">/</span>
-          <span class="card-price" title="Credit Card Price (+${cdPct.toFixed(1)}%)">💳 &dollar;${cardBase.toFixed(2)}</span>
+          <span class="card-price" title="Current Menu Price">&dollar;${cashBase.toFixed(2)}</span>
         `;
-        pill.title = `Cash: $${cashBase.toFixed(2)} | Card (+${cdPct.toFixed(1)}%): $${cardBase.toFixed(2)}`;
+        pill.title = `Original Price: $${origBase.toFixed(2)} (Current $${cashBase.toFixed(2)} ÷ ${divisor.toFixed(2)}) | Current Menu Price: $${cashBase.toFixed(2)}`;
       } else {
         pill.className = "node-price-pill";
         pill.textContent = `$${cashBase.toFixed(2)}`;
@@ -807,25 +814,26 @@
         const pill = document.createElement("span");
 
         if (cdActive) {
-          const modCardPrice = calculateCardPrice(modCashPrice);
+          const divisor = 1 + (cdPct / 100);
+          const origModPrice = calculateOriginalPrice(modCashPrice);
           pill.className = "node-price-pill node-mod-price-pill node-dual-price-pill node-mod-dual-pill";
 
           if (itemBasePrice !== null) {
-            const finalCash = itemBasePrice + modCashPrice;
-            const finalCard = calculateCardPrice(finalCash);
+            const currentFinal = itemBasePrice + modCashPrice;
+            const origFinal = calculateOriginalPrice(currentFinal);
             pill.innerHTML = `
-              <span class="cash-price">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${finalCash.toFixed(2)})</span></span>
+              <span class="cash-price" title="Original Option & Final (÷${divisor.toFixed(2)})">💵 +&dollar;${origModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${origFinal.toFixed(2)})</span></span>
               <span class="card-price-divider">/</span>
-              <span class="card-price" title="Card Option & Final (+${cdPct.toFixed(1)}%)">💳 +&dollar;${modCardPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${finalCard.toFixed(2)})</span></span>
+              <span class="card-price" title="Current Menu Option & Final">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${currentFinal.toFixed(2)})</span></span>
             `;
-            pill.title = `Cash: +$${modCashPrice.toFixed(2)} (Total $${finalCash.toFixed(2)}) | Card (+${cdPct.toFixed(1)}%): +$${modCardPrice.toFixed(2)} (Total $${finalCard.toFixed(2)})`;
+            pill.title = `Original: +$${origModPrice.toFixed(2)} (Total $${origFinal.toFixed(2)}) | Current: +$${modCashPrice.toFixed(2)} (Total $${currentFinal.toFixed(2)})`;
           } else {
             pill.innerHTML = `
-              <span class="cash-price">+&dollar;${modCashPrice.toFixed(2)}</span>
+              <span class="cash-price" title="Original Option Surcharge (÷${divisor.toFixed(2)})">💵 +&dollar;${origModPrice.toFixed(2)}</span>
               <span class="card-price-divider">/</span>
-              <span class="card-price" title="Card Option (+${cdPct.toFixed(1)}%)">💳 +&dollar;${modCardPrice.toFixed(2)}</span>
+              <span class="card-price" title="Current Option Surcharge">+&dollar;${modCashPrice.toFixed(2)}</span>
             `;
-            pill.title = `Option Surcharge: Cash +$${modCashPrice.toFixed(2)} | Card (+${cdPct.toFixed(1)}%): +$${modCardPrice.toFixed(2)}`;
+            pill.title = `Option Surcharge: Original +$${origModPrice.toFixed(2)} | Current +$${modCashPrice.toFixed(2)}`;
           }
         } else {
           pill.className = "node-price-pill node-mod-price-pill";
@@ -1200,32 +1208,33 @@
 
         priceSection.appendChild(grid);
 
-        // Cash Discount Dual Pricing Card for Items
+        // Cash Discount Original Price Card for Items
         if (state.cashDiscount.enabled && hasBasePrice) {
           const cdPct = state.cashDiscount.percentage;
-          const cashBase = details.base_price;
-          const cardBase = calculateCardPrice(cashBase);
-          const diff = Math.round((cardBase - cashBase) * 100) / 100;
+          const currentBase = details.base_price;
+          const divisor = 1 + (cdPct / 100);
+          const origBase = calculateOriginalPrice(currentBase);
+          const diff = Math.round((currentBase - origBase) * 100) / 100;
 
           const cdDiv = document.createElement("div");
           cdDiv.className = "inspector-cash-discount-box";
           cdDiv.innerHTML = `
             <div class="inspector-cash-discount-title">
-              <span>💳 Cash Discount / Dual Pricing Breakdown</span>
-              <span class="badge" style="background: #10b981; font-size: 0.68rem;">+${cdPct.toFixed(1)}%</span>
+              <span>💵 Cash Discount Original Price Breakdown</span>
+              <span class="badge" style="background: #10b981; font-size: 0.68rem;">÷${divisor.toFixed(2)} (${cdPct.toFixed(1)}%)</span>
             </div>
             <div class="inspector-cash-discount-grid">
-              <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Base Cash Price</span>
-                <span class="inspector-cd-val">&dollar;${cashBase.toFixed(2)}</span>
-              </div>
               <div class="inspector-cd-item highlight-card">
-                <span class="inspector-cd-label">Credit Card Price (+${cdPct.toFixed(1)}%)</span>
-                <span class="inspector-cd-val card-val">💳 &dollar;${cardBase.toFixed(2)}</span>
+                <span class="inspector-cd-label">Original Price (÷${divisor.toFixed(2)})</span>
+                <span class="inspector-cd-val" style="color: #047857; font-weight: 700;">💵 &dollar;${origBase.toFixed(2)}</span>
               </div>
               <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Card Adjustment</span>
-                <span class="inspector-cd-val" style="color: #64748b;">+&dollar;${diff.toFixed(2)}</span>
+                <span class="inspector-cd-label">Current Menu Price</span>
+                <span class="inspector-cd-val card-val">&dollar;${currentBase.toFixed(2)}</span>
+              </div>
+              <div class="inspector-cd-item">
+                <span class="inspector-cd-label">Discount Difference</span>
+                <span class="inspector-cd-val" style="color: #64748b;">-&dollar;${diff.toFixed(2)}</span>
               </div>
             </div>
           `;
@@ -1301,23 +1310,24 @@
         `;
         priceSection.appendChild(grid);
 
-        // Cash Discount Dual Pricing Card for Modifier Choice
+        // Cash Discount Original Price Card for Modifier Choice
         if (state.cashDiscount.enabled) {
           const cdPct = state.cashDiscount.percentage;
-          const modCard = calculateCardPrice(modPrice);
+          const divisor = 1 + (cdPct / 100);
+          const origMod = calculateOriginalPrice(modPrice);
 
           let finalCdHtml = "";
           if (itemBasePrice !== null) {
-            const finalCash = itemBasePrice + modPrice;
-            const finalCard = calculateCardPrice(finalCash);
+            const currentFinal = itemBasePrice + modPrice;
+            const origFinal = calculateOriginalPrice(currentFinal);
             finalCdHtml = `
-              <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Final Item (Cash)</span>
-                <span class="inspector-cd-val">&dollar;${finalCash.toFixed(2)}</span>
-              </div>
               <div class="inspector-cd-item highlight-card">
-                <span class="inspector-cd-label">Final Item (Card +${cdPct.toFixed(1)}%)</span>
-                <span class="inspector-cd-val card-val">💳 &dollar;${finalCard.toFixed(2)}</span>
+                <span class="inspector-cd-label">Final Item (Original)</span>
+                <span class="inspector-cd-val" style="color: #047857; font-weight: 700;">💵 &dollar;${origFinal.toFixed(2)}</span>
+              </div>
+              <div class="inspector-cd-item">
+                <span class="inspector-cd-label">Final Item (Current)</span>
+                <span class="inspector-cd-val card-val">&dollar;${currentFinal.toFixed(2)}</span>
               </div>
             `;
           }
@@ -1326,17 +1336,17 @@
           cdDiv.className = "inspector-cash-discount-box";
           cdDiv.innerHTML = `
             <div class="inspector-cash-discount-title">
-              <span>💳 Cash Discount / Dual Pricing Option Breakdown</span>
-              <span class="badge" style="background: #10b981; font-size: 0.68rem;">+${cdPct.toFixed(1)}%</span>
+              <span>💵 Cash Discount Original Option Breakdown</span>
+              <span class="badge" style="background: #10b981; font-size: 0.68rem;">÷${divisor.toFixed(2)} (${cdPct.toFixed(1)}%)</span>
             </div>
             <div class="inspector-cash-discount-grid">
-              <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Option Surcharge (Cash)</span>
-                <span class="inspector-cd-val">+&dollar;${modPrice.toFixed(2)}</span>
-              </div>
               <div class="inspector-cd-item highlight-card">
-                <span class="inspector-cd-label">Option Surcharge (Card)</span>
-                <span class="inspector-cd-val card-val">💳 +&dollar;${modCard.toFixed(2)}</span>
+                <span class="inspector-cd-label">Option Surcharge (Original)</span>
+                <span class="inspector-cd-val" style="color: #047857; font-weight: 700;">💵 +&dollar;${origMod.toFixed(2)}</span>
+              </div>
+              <div class="inspector-cd-item">
+                <span class="inspector-cd-label">Option Surcharge (Current)</span>
+                <span class="inspector-cd-val card-val">+&dollar;${modPrice.toFixed(2)}</span>
               </div>
               ${finalCdHtml}
             </div>
