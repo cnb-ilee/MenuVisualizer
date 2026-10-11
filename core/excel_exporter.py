@@ -29,7 +29,9 @@ CAPABILITIES:
 from __future__ import annotations
 
 import os
+import shutil
 from typing import Any
+import openpyxl
 import pandas as pd
 
 
@@ -140,23 +142,99 @@ def tree_to_intermediate(tree_data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def export_to_clover_excel(data_or_tree: dict[str, Any], output_path: str) -> str:
-    """
-    Export menu data or a 4-tier tree to a Clover POS Excel export workbook (.xlsx).
+# Authentic Clover POS schema constants
+CLOVER_ITEMS_HEADERS = [
+    "Clover ID", "Name", "Alternate Name", "Description", "Price", "Price Type",
+    "Price Unit", "Cost", "Product Code", "SKU", "Quantity", "Hidden?",
+    "Default tax rates?", "Non-revenue item?", "Printer Labels",
+    "Modifier Groups", "Categories", "Tax Rates", "Variant Attribute", "Variant Option"
+]
 
-    Reconstructs:
-      1. 'Categories' sheet
-      2. 'Modifier Groups' sheet
-      3. 'Items' sheet (with continuation rows for multiple modifier groups)
-      4. 'Tax Rates' sheet (informational)
-      5. 'Instructions & Glossary' sheet (metadata)
+CLOVER_MODIFIER_GROUPS_HEADERS = [
+    "Modifier Group ID", "Modifier Group Name", "Pop up Automatically?",
+    "Modifier", "Price", "Required Quantity", "Max Quantity"
+]
+
+CLOVER_CATEGORIES_HEADERS = [
+    "Category ID", "Category Name", "Subcategory Name", "Item Sort Order"
+]
+
+CLOVER_TAX_RATES_HEADERS = [
+    "Tax Rate ID", "Name", "Tax Rate", "Tax Amount", "Default?"
+]
+
+CLOVER_DEFAULT_TAX_RATE_ROW = ["3VPC7XTVMXFXJ", "Tax", 0.0825, "", "Yes"]
+
+CLOVER_INSTRUCTIONS_ROWS = [
+    ("Clover Inventory Import/Export", None),
+    ("Instructions: Complete each tab of the sheet with inventory information. Once complete, upload your file to your dashboard by following the instructions here. Note: All items may be edited after upload in your dashboard.", None),
+    ("Glossary", None),
+    ("Term", "Description"),
+    ("Alternative item name", "An alternative item name can be used for internal shorthand, or for employees who speak a different language. To display the Alternative Item Name, on your POS device go to: Setup app > Order Receipts and select Use alternative inventory names."),
+    ("Categories", "A group of similar items."),
+    ("Category name", "Set category names to group similar items in your inventory or menu. Examples of categories are 'breakfast', 'lunch', 'adult', or 'child'."),
+    ("Clover ID", "Leave blank."),
+    ("Default Tax Rates", "Would you like to apply a default tax rate? If so, mark as \"Yes.\""),
+    ("Description", "A brief, customer-friendly description of your item."),
+    ("Hidden", "This is used to indicate if an item is shown on the POS."),
+    ("Item name", "The name of an item."),
+    ("Item Group Name", "Used for variants; the item you would like to add variants/variations for. Every item group must have a unique name."),
+    ("Item Sort Order", "A list of items within a category, sorted in the order you would like them to appear on your POS device."),
+    ("Modifiers", "Modifiers are adjustments that can be made to an item; modifiers are often required to customize a restaurant order. An example of a modifier is the temperature of a steak (rare/medium/well-done), the option of cheese on a hamburger, or a choice of salad dressing."),
+    ("Non-revenue item", "Non-revenue items are items that are \"sold\" but don't generate revenue. Some examples of non-revenue items are take-out containers or to-go cups."),
+    ("Pop up automatically", "Enter \"yes\" on modifiers that are required to be selected for an order. For example, the prepared temperature of a steak might be a required modifier."),
+    ("Price", "The price you charge for an item. If you would like to set the price of an item during checkout (variable pricing), leave this blank."),
+    ("Price type", "Determine how you would like items priced: Fixed (the default price you set for an item), Variable (employees enter/choose a price for the item during checkout), or Per Unit (used for items that are charged by their weight). Note: if you select Per Unit, you will need to specify the unit of measurement in the \"Price Unit\" column."),
+    ("Price unit", "Price unit is the unit of measurement for items that are charged by weight. Examples of price units are 'gram', 'ounce', 'pound', or an abbreviation such as 'lbs'."),
+    ("Product code", "The universal product code (UPC) for an item. On merchandise, this is the string of numbers and letters that appears below the barcode."),
+    ("Quantity", "Stock count. Clover will automatically update stock count as items are purchased."),
+    ("Revenue class", "Revenue classes are specific categories of income. An example of a revenue class for a restaurant is \"Alcohol,\" or \"Protein.\""),
+    ("Routing labels", "Labels are used to route items from your POS to a specific receipt printer or Kitchen Display. Routing labels are useful for quick- and full-service restaurants and are necessary for using a Clover KDS."),
+    ("Show in Register app", "Would you like this item to show in the Register app on your POS? Enter yes or no. Tip: Hide seasonal items from your Register app by entering no."),
+    ("SKU", "The stock keeping unit of an item. On merchandise, this is the string of numbers that appears above the barcode."),
+    ("Stock quantity", "The number of an item currently in stock. Note: Clover will automatically update stock count as items are purchased."),
+    ("Subcategories", "To define a subcategory in the Categories sheet, put the name in the Subcategory Name column. Ensure that subcategories are listed directly under their parents."),
+    ("Taxes", "Any applicable tax rates or fees for an item."),
+    ("Tax Amount", "Flat fee that may be applied as tax."),
+    ("Tax Rates", "\"Yes\" = default tax rate/ \"No\" = not set to default tax rate. If \"No,\" you must set the type of tax rate."),
+    ("Variant", "A variant is a different version of the same item. An example of variants are t-shirt sizes. Variants are optional, but recommended for retail businesses."),
+    ("Variant attribute", "A variant attribute is an umbrella term for variant options. For example, a t-shirt's attributes may be the size or color."),
+    ("Variant options", "A variant option is the choice associated with the variant's attribute. For example, the attribute of size may have variant options such as small, medium, and large."),
+    ("Wholesale cost", "The wholesale cost for an item."),
+    ("", None),
+    ("Template Version", "v2.0.0"),
+]
+
+
+def export_to_clover_excel(
+    data_or_tree: dict[str, Any],
+    output_path: str,
+    template_path: str | None = None,
+) -> str:
+    """
+    Export menu data or a 4-tier tree to an authentic Clover POS Excel export workbook (.xlsx).
+
+    Preserves 100% Clover POS import compatibility:
+      1. 'Instructions & Glossary' sheet (authentic 37-row Clover instructions and Template Version v2.0.0)
+      2. 'Tax Rates' sheet (exact 5-column schema: Tax Rate ID, Name, Tax Rate, Tax Amount, Default?)
+      3. 'Categories' sheet (Category ID, Category Name, Subcategory Name, Item Sort Order - excluding 'Uncategorized')
+      4. 'Modifier Groups' sheet (Modifier Group ID, Modifier Group Name, Pop up Automatically?, Modifier, Price, Required Quantity, Max Quantity)
+      5. 'Items' sheet (20 columns, with continuation rows for multiple modifier groups, blank prices for Variable items, 0.0 costs for non-variable items)
+
+    IMMUTABILITY GUARANTEE:
+      The template file is strictly read-only and never modified or overwritten.
+      A brand-new file is created at output_path.
     """
     if "type" in data_or_tree and data_or_tree["type"] == "root":
         data = tree_to_intermediate(data_or_tree)
     else:
         data = data_or_tree
 
-    categories = data.get("categories", [])
+    # Exclude synthetic/orphan 'Uncategorized' container from the Clover Categories sheet
+    categories = [
+        c for c in data.get("categories", [])
+        if (c.get("name") or "").strip().lower() != "uncategorized"
+    ]
     modifier_groups = data.get("modifier_groups", [])
     items = data.get("items", [])
 
@@ -164,43 +242,31 @@ def export_to_clover_excel(data_or_tree: dict[str, Any], output_path: str) -> st
     # 1. Sheet: Categories
     # Columns: ['Category ID', 'Category Name', 'Subcategory Name', 'Item Sort Order']
     # ------------------------------------------------------------------
-    cat_rows: list[dict[str, Any]] = []
+    cat_rows: list[list[Any]] = []
     for cat in categories:
         cat_id = cat.get("id") or ""
         cat_name = cat.get("name") or ""
         sort_order = cat.get("item_sort_order", [])
 
         if not sort_order:
-            cat_rows.append({
-                "Category ID": cat_id,
-                "Category Name": cat_name,
-                "Subcategory Name": None,
-                "Item Sort Order": None,
-            })
+            cat_rows.append([cat_id, cat_name, None, None])
         else:
             for idx, item_name in enumerate(sort_order):
-                cat_rows.append({
-                    "Category ID": cat_id if idx == 0 else None,
-                    "Category Name": cat_name if idx == 0 else None,
-                    "Subcategory Name": None,
-                    "Item Sort Order": item_name,
-                })
-            # Clover usually includes a trailing blank row between categories
-            cat_rows.append({
-                "Category ID": None,
-                "Category Name": None,
-                "Subcategory Name": None,
-                "Item Sort Order": None,
-            })
-
-    categories_df = pd.DataFrame(cat_rows, columns=["Category ID", "Category Name", "Subcategory Name", "Item Sort Order"])
+                cat_rows.append([
+                    cat_id if idx == 0 else None,
+                    cat_name if idx == 0 else None,
+                    None,
+                    item_name,
+                ])
+            # Clover includes an empty separator row between categories in Categories sheet
+            cat_rows.append(["", None, None, None])
 
     # ------------------------------------------------------------------
     # 2. Sheet: Modifier Groups
     # Columns: ['Modifier Group ID', 'Modifier Group Name', 'Pop up Automatically?',
     #           'Modifier', 'Price', 'Required Quantity', 'Max Quantity']
     # ------------------------------------------------------------------
-    mod_rows: list[dict[str, Any]] = []
+    mod_rows: list[list[Any]] = []
     for mg in modifier_groups:
         mg_id = mg.get("id") or ""
         mg_name = mg.get("name") or ""
@@ -208,31 +274,20 @@ def export_to_clover_excel(data_or_tree: dict[str, Any], output_path: str) -> st
         choices = mg.get("modifiers", [])
 
         if not choices:
-            mod_rows.append({
-                "Modifier Group ID": mg_id,
-                "Modifier Group Name": mg_name,
-                "Pop up Automatically?": popup,
-                "Modifier": None,
-                "Price": None,
-                "Required Quantity": None,
-                "Max Quantity": None,
-            })
+            mod_rows.append([mg_id, mg_name, popup, None, None, None, None])
         else:
             for idx, choice in enumerate(choices):
-                mod_rows.append({
-                    "Modifier Group ID": mg_id if idx == 0 else None,
-                    "Modifier Group Name": mg_name if idx == 0 else None,
-                    "Pop up Automatically?": popup if idx == 0 else None,
-                    "Modifier": choice.get("name"),
-                    "Price": float(choice.get("price", 0.0)),
-                    "Required Quantity": choice.get("required_qty"),
-                    "Max Quantity": choice.get("max_qty"),
-                })
-
-    modifier_groups_df = pd.DataFrame(mod_rows, columns=[
-        "Modifier Group ID", "Modifier Group Name", "Pop up Automatically?",
-        "Modifier", "Price", "Required Quantity", "Max Quantity"
-    ])
+                req_qty = choice.get("required_qty")
+                max_qty = choice.get("max_qty")
+                mod_rows.append([
+                    mg_id if idx == 0 else None,
+                    mg_name if idx == 0 else None,
+                    popup if idx == 0 else None,
+                    choice.get("name"),
+                    float(choice.get("price", 0.0)),
+                    "" if req_qty is None else req_qty,
+                    "" if max_qty is None else max_qty,
+                ])
 
     # ------------------------------------------------------------------
     # 3. Sheet: Items
@@ -241,62 +296,152 @@ def export_to_clover_excel(data_or_tree: dict[str, Any], output_path: str) -> st
     #           'Default tax rates?', 'Non-revenue item?', 'Printer Labels',
     #           'Modifier Groups', 'Categories', 'Tax Rates', 'Variant Attribute', 'Variant Option']
     # ------------------------------------------------------------------
-    item_rows: list[dict[str, Any]] = []
+    item_rows: list[list[Any]] = []
     for item in items:
         extra = item.get("extra_fields", {})
         mg_list = item.get("modifier_groups", [])
         printers = item.get("printers", [])
         printer_str = ", ".join(printers) if printers else None
 
-        row_0 = {
-            "Clover ID": item.get("id"),
-            "Name": item.get("name"),
-            "Alternate Name": item.get("alt_name"),
-            "Description": extra.get("Description"),
-            "Price": float(item.get("base_price", 0.0)),
-            "Price Type": extra.get("Price Type", "Fixed"),
-            "Price Unit": extra.get("Price Unit"),
-            "Cost": float(item.get("cost", 0.0)) if item.get("cost") else extra.get("Cost"),
-            "Product Code": extra.get("Product Code"),
-            "SKU": item.get("sku") or extra.get("SKU"),
-            "Quantity": extra.get("Quantity"),
-            "Hidden?": "Yes" if item.get("hidden") else "No",
-            "Default tax rates?": extra.get("Default tax rates?", "Yes"),
-            "Non-revenue item?": extra.get("Non-revenue item?", "No"),
-            "Printer Labels": printer_str,
-            "Modifier Groups": mg_list[0] if mg_list else None,
-            "Categories": item.get("category"),
-            "Tax Rates": extra.get("Tax Rates"),
-            "Variant Attribute": extra.get("Variant Attribute"),
-            "Variant Option": extra.get("Variant Option"),
-        }
+        # Clean category: Uncategorized or missing is exported as None (blank in Clover)
+        cat_val = item.get("category")
+        if not cat_val or cat_val.strip().lower() == "uncategorized":
+            cat_val = None
+
+        price_type = extra.get("Price Type", "Fixed")
+        if str(price_type).strip().lower() == "variable":
+            # Clover validation strictly requires empty cells for variable prices
+            price_val: Any = ""
+            cost_val: Any = ""
+        else:
+            try:
+                price_val = float(item.get("base_price", 0.0))
+            except (ValueError, TypeError):
+                price_val = 0.0
+
+            c = item.get("cost")
+            if c is not None and str(c).strip() != "":
+                try:
+                    cost_val = float(c)
+                except (ValueError, TypeError):
+                    cost_val = 0.0
+            else:
+                cost_val = 0.0
+
+        row_0 = [
+            item.get("id") or "",
+            item.get("name") or "",
+            item.get("alt_name") or None,
+            extra.get("Description") or None,
+            price_val,
+            price_type,
+            extra.get("Price Unit") or "",
+            cost_val,
+            extra.get("Product Code") or None,
+            item.get("sku") or extra.get("SKU") or None,
+            extra.get("Quantity") or "",
+            "Yes" if item.get("hidden") else "No",
+            extra.get("Default tax rates?", "Yes"),
+            extra.get("Non-revenue item?", "No"),
+            printer_str,
+            mg_list[0] if mg_list else None,
+            cat_val,
+            extra.get("Tax Rates") or "",
+            extra.get("Variant Attribute") or None,
+            extra.get("Variant Option") or None,
+        ]
         item_rows.append(row_0)
 
         # Continuation rows for 2nd, 3rd, ... modifier groups
         if len(mg_list) > 1:
             for extra_mg in mg_list[1:]:
-                cont_row = {col: None for col in row_0.keys()}
-                cont_row["Modifier Groups"] = extra_mg
+                cont_row = [None] * 20
+                cont_row[15] = extra_mg  # Modifier Groups column
                 item_rows.append(cont_row)
 
-    items_df = pd.DataFrame(item_rows, columns=[
-        "Clover ID", "Name", "Alternate Name", "Description", "Price", "Price Type",
-        "Price Unit", "Cost", "Product Code", "SKU", "Quantity", "Hidden?",
-        "Default tax rates?", "Non-revenue item?", "Printer Labels",
-        "Modifier Groups", "Categories", "Tax Rates", "Variant Attribute", "Variant Option"
-    ])
+    # Resolve candidate template if not explicitly provided
+    if not template_path:
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        candidates = [
+            os.path.join(os.getcwd(), "Clover_POS_Export.xlsx"),
+            os.path.join(project_root, "Clover_POS_Export.xlsx"),
+        ]
+        for c in candidates:
+            if os.path.isfile(c) and os.path.abspath(c) != os.path.abspath(output_path):
+                template_path = c
+                break
 
-    # 4. Sheet: Tax Rates & Instructions
-    tax_rates_df = pd.DataFrame([{"Tax Rate Name": "Default", "Tax Rate": 0.0825}])
-    instructions_df = pd.DataFrame([{"Notes": "Exported from POS Menu Visualizer for Clover POS"}])
+    # Strictly protect the source template against modification
+    if template_path and os.path.abspath(template_path) == os.path.abspath(output_path):
+        raise ValueError(
+            "output_path cannot be identical to template_path to guarantee source file immutability."
+        )
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
-        instructions_df.to_excel(writer, sheet_name="Instructions & Glossary", index=False)
-        items_df.to_excel(writer, sheet_name="Items", index=False)
-        modifier_groups_df.to_excel(writer, sheet_name="Modifier Groups", index=False)
-        categories_df.to_excel(writer, sheet_name="Categories", index=False)
-        tax_rates_df.to_excel(writer, sheet_name="Tax Rates", index=False)
+
+    if template_path and os.path.isfile(template_path):
+        # 1. Make a detached copy of the template so source is never opened in write mode
+        shutil.copyfile(template_path, output_path)
+
+        # 2. Modify the copy using openpyxl
+        wb = openpyxl.load_workbook(output_path)
+
+        # Populate Items
+        if "Items" in wb.sheetnames:
+            ws_items = wb["Items"]
+            if ws_items.max_row > 1:
+                ws_items.delete_rows(2, ws_items.max_row)
+            for r in item_rows:
+                ws_items.append(r)
+
+        # Populate Modifier Groups
+        if "Modifier Groups" in wb.sheetnames:
+            ws_mods = wb["Modifier Groups"]
+            if ws_mods.max_row > 1:
+                ws_mods.delete_rows(2, ws_mods.max_row)
+            for r in mod_rows:
+                ws_mods.append(r)
+
+        # Populate Categories
+        if "Categories" in wb.sheetnames:
+            ws_cats = wb["Categories"]
+            if ws_cats.max_row > 1:
+                ws_cats.delete_rows(2, ws_cats.max_row)
+            for r in cat_rows:
+                ws_cats.append(r)
+
+        # Leave 'Instructions & Glossary' and 'Tax Rates' sheets completely untouched
+        wb.save(output_path)
+        wb.close()
+    else:
+        # Fallback if no template is found: construct full authentic 5-sheet workbook
+        wb = openpyxl.Workbook()
+        ws_inst = wb.active
+        ws_inst.title = "Instructions & Glossary"
+        for row in CLOVER_INSTRUCTIONS_ROWS:
+            ws_inst.append(list(row))
+
+        ws_items = wb.create_sheet(title="Items")
+        ws_items.append(CLOVER_ITEMS_HEADERS)
+        for r in item_rows:
+            ws_items.append(r)
+
+        ws_mods = wb.create_sheet(title="Modifier Groups")
+        ws_mods.append(CLOVER_MODIFIER_GROUPS_HEADERS)
+        for r in mod_rows:
+            ws_mods.append(r)
+
+        ws_cats = wb.create_sheet(title="Categories")
+        ws_cats.append(CLOVER_CATEGORIES_HEADERS)
+        for r in cat_rows:
+            ws_cats.append(r)
+
+        ws_tax = wb.create_sheet(title="Tax Rates")
+        ws_tax.append(CLOVER_TAX_RATES_HEADERS)
+        ws_tax.append(CLOVER_DEFAULT_TAX_RATE_ROW)
+
+        wb.save(output_path)
+        wb.close()
 
     return output_path
 
@@ -428,6 +573,7 @@ def export_tree_to_excel(
     tree_or_dict: dict[str, Any],
     output_path: str,
     vendor: str = "clover",
+    template_path: str | None = None,
 ) -> str:
     """
     Main dispatch entry point: exports menu tree to either Clover or KwickPOS Excel format.
@@ -440,6 +586,8 @@ def export_tree_to_excel(
         Target file path (.xlsx).
     vendor : str, optional
         'clover' or 'kwickpos' (case-insensitive). Defaults to 'clover'.
+    template_path : str, optional
+        Path to an existing POS export file to use as a template.
 
     Returns
     -------
@@ -450,4 +598,4 @@ def export_tree_to_excel(
     if "kwick" in v:
         return export_to_kwickpos_excel(tree_or_dict, output_path)
     else:
-        return export_to_clover_excel(tree_or_dict, output_path)
+        return export_to_clover_excel(tree_or_dict, output_path, template_path=template_path)

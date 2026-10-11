@@ -21,6 +21,9 @@ import sys
 import os
 import warnings
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
 # Allow running from the project root
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
@@ -140,7 +143,7 @@ def run():
     unknown_cats = [
         (i["name"], i["category"])
         for i in result["items"]
-        if i.get("category") not in all_cat_names
+        if i.get("category") and i.get("category") != "Uncategorized" and i.get("category") not in all_cat_names
     ]
     results.append(check(
         f"All item categories exist in categories list  (unknown: {len(unknown_cats)})",

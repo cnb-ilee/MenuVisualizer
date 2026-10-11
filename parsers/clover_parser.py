@@ -377,21 +377,8 @@ class CloverParser(BasePOSParser):
         printers_col = col_map.get("printers")
         mg_col = col_map.get("modifier_groups")
 
-        # Forward-fill identity columns
+        # Forward-fill item ID so continuation rows (modifiers) stay attached to parent item
         df[id_col] = df[id_col].ffill()
-        df[name_col] = df[name_col].ffill()
-        if cat_col in df.columns:
-            df[cat_col] = df[cat_col].ffill()
-
-        # Forward-fill other scalar attributes
-        for c in [alt_col, price_col, cost_col, sku_col, hidden_col, printers_col]:
-            if c and c in df.columns:
-                df[c] = df[c].ffill()
-
-        # Also forward-fill extra columns
-        for c in extra_cols:
-            if c in df.columns:
-                df[c] = df[c].ffill()
 
         items: list[dict[str, Any]] = []
         seen_ids: set[str] = set()

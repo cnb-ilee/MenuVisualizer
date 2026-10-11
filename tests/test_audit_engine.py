@@ -197,7 +197,7 @@ def run():
 
     results.append(check("Real Clover tree has audit_summary", bool(clover_summary)))
     results.append(check("Clover items audited == 126", clover_summary.get("items_audited") == 126, f"got {clover_summary.get('items_audited')}"))
-    results.append(check("Clover export (all 126 items routed) has 0 missing printer issues", clover_summary.get("issue_counts", {}).get("MISSING_PRINTER_ROUTING", 0) == 0))
+    results.append(check("Clover export accurately flags unrouted items (6 found)", clover_summary.get("issue_counts", {}).get("MISSING_PRINTER_ROUTING", 0) == 6))
     print(f"         Clover audit findings: {clover_summary.get('issue_counts', {})}")
 
     # Verify that a Clover tree with an unrouted item DOES flag MISSING_PRINTER_ROUTING
