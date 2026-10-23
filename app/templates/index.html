@@ -1,233 +1,487 @@
 <!DOCTYPE html>
+
 <html lang="en">
+
 <head>
+
   <meta charset="UTF-8">
+
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
   <title>POS Menu Visualizer & Audit Tool</title>
+
   <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+
 </head>
+
 <body>
+
   <div class="app-container" id="app-container">
+
     <!-- Top Navigation & Controls Bar -->
+
     <header class="app-header">
-      <div class="brand">
-        <span class="brand-icon">🍽️</span>
-        <div class="brand-text">
-          <h1>POS Menu Visualizer</h1>
-          <span class="subtext">Hierarchical Audit & Inspection Tool</span>
+
+      <!-- Left: Brand & Menu Selection -->
+
+      <div class="header-left">
+
+        <div class="brand">
+
+          <span class="brand-icon">🍽️</span>
+
+          <div class="brand-text">
+
+            <h1>POS Menu Visualizer</h1>
+
+          </div>
+
         </div>
+
+
+
+        <div class="pos-select-wrapper">
+
+          <label for="pos-select" class="sr-only">POS System:</label>
+
+          <select id="pos-select" class="dropdown pos-dropdown" title="Select active menu">
+
+            <option value="" disabled selected>Loading systems...</option>
+
+          </select>
+
+          <button id="btn-refresh" class="btn-icon-subtle" title="Re-parse Excel workbook from disk">
+
+            ↻
+
+          </button>
+
+        </div>
+
       </div>
 
-      <div class="header-controls">
-        <!-- File Import Control -->
-        <div class="control-group">
-          <input type="file" id="file-input" accept=".xlsx, .xls" style="display: none;">
-          <button id="btn-import-file" class="btn btn-primary" title="Import an Excel menu file (.xlsx, .xls)">
-            📂 Import Menu File
-          </button>
-        </div>
 
-        <!-- File Export Control -->
-        <div class="control-group">
-          <button id="btn-export-excel" class="btn btn-export" title="Export the current menu tree to a Clover or KwickPOS Excel workbook (.xlsx)">
-            📥 Export to Excel
-          </button>
-        </div>
 
-        <!-- POS System Switcher -->
-        <div class="control-group">
-          <label for="pos-select">POS System:</label>
-          <select id="pos-select" class="dropdown">
-            <option value="" disabled selected>Loading systems...</option>
-          </select>
-          <button id="btn-refresh" class="btn btn-secondary" title="Re-parse Excel workbook from disk">
-            🔄 Refresh
-          </button>
-        </div>
+      <!-- Center: Global Search Bar -->
 
-        <!-- Global Search Bar -->
-        <div class="control-group search-group">
+      <div class="header-center">
+
+        <div class="search-box">
+
           <span class="search-icon">🔍</span>
+
           <input type="text" id="search-input" placeholder="Search categories, items, modifiers..." autocomplete="off">
-          <button id="btn-clear-search" class="btn-icon" title="Clear search" style="display: none;">✕</button>
+
+          <button id="btn-clear-search" class="btn-clear-search" title="Clear search" style="display: none;">✕</button>
+
         </div>
 
-        <!-- Cash Discount / Original Price Controls -->
-        <div class="control-group cash-discount-group" title="Calculate Original Price = Current Price / (1 + % / 100)">
-          <label class="cash-discount-toggle-label" for="toggle-cash-discount">
-            <input type="checkbox" id="toggle-cash-discount">
-            <span class="cash-discount-label-text">💵 Original Price</span>
-          </label>
-          <div class="cash-discount-input-container" id="cash-discount-container" style="display: none;">
-            <span class="cash-discount-prefix">CD:</span>
-            <input type="number" id="cash-discount-pct" value="4.0" min="0" max="100" step="0.1" class="cash-discount-input" title="Cash discount percent (e.g. 4.0% means Original Price = Current / 1.04)">
-            <span class="cash-discount-suffix" id="cash-discount-divisor-label">% (÷1.04)</span>
-          </div>
-        </div>
+      </div>
+
+
+
+      <!-- Right: Action & View Controls -->
+
+      <div class="header-right">
 
         <!-- Tree Expansion Controls -->
-        <div class="control-group action-group">
-          <label for="expand-depth-select">Expand to:</label>
-          <select id="expand-depth-select" class="dropdown" title="Choose how deep to expand (Items, Groups, or Choices)">
-            <option value="item">Up to Item</option>
-            <option value="modifier_group">Up to Group</option>
-            <option value="all" selected>Up to Choice (All)</option>
+
+        <div class="view-controls">
+
+          <label for="expand-depth-select" class="control-label">View:</label>
+
+          <select id="expand-depth-select" class="dropdown dropdown-sm" title="Expand depth">
+
+            <option value="item">Items</option>
+
+            <option value="modifier_group">Groups</option>
+
+            <option value="all" selected>All</option>
+
           </select>
-          <button id="btn-expand-all" class="btn btn-outline" title="Expand tree to selected depth">
-            ➕ Expand
+
+          <button id="btn-expand-all" class="btn btn-ghost btn-sm" title="Expand tree to selected depth">
+
+            Expand
+
           </button>
-          <button id="btn-collapse-all" class="btn btn-outline" title="Collapse all tree branches">
-            ➖ Collapse All
+
+          <button id="btn-collapse-all" class="btn btn-ghost btn-sm" title="Collapse all branches">
+
+            Collapse
+
           </button>
+
         </div>
+
+
+
+        <!-- Cash Discount / Dual Pricing Controls -->
+
+        <div class="cash-discount-group" id="cash-discount-group" title="Dual Pricing & Cash Discount Calculator">
+
+          <label class="cash-discount-toggle-label" for="toggle-cash-discount">
+
+            <input type="checkbox" id="toggle-cash-discount">
+
+            <span class="cash-discount-label-text">💵 Dual Pricing</span>
+
+          </label>
+
+          <div class="cash-discount-input-container" id="cash-discount-container" style="display: none;">
+
+            <select id="cash-discount-mode" class="dropdown dropdown-xs cash-discount-mode-select" title="Pricing Calculation Direction">
+
+              <option value="multiply">Original Price → Card (+%)</option>
+
+              <option value="divide">Card Price → Original Price (÷%)</option>
+
+            </select>
+
+            <input type="number" id="cash-discount-pct" value="4.0" min="0" max="100" step="0.1" class="cash-discount-input" title="Percentage (e.g. 4.0%)">
+
+            <span class="cash-discount-suffix" id="cash-discount-divisor-label">%(×1.04)</span>
+
+          </div>
+
+        </div>
+
+
+
+        <div class="header-divider"></div>
+
+
+
+        <!-- File Actions -->
+
+        <div class="header-file-actions">
+
+          <input type="file" id="file-input" accept=".xlsx, .xls" style="display: none;">
+
+          <button id="btn-import-file" class="btn btn-primary btn-sm" title="Import an Excel menu file (.xlsx, .xls)">
+
+            📂 Import
+
+          </button>
+
+          <button id="btn-export-excel" class="btn btn-export btn-sm" title="Export the current menu tree to Excel (.xlsx)">
+
+            📥 Export
+
+          </button>
+
+        </div>
+
       </div>
+
     </header>
 
-    <!-- Active Vendor Detection Banner (Prominent Header Indicator) -->
-    <div id="vendor-banner" class="vendor-banner" style="display: none;">
-      <div class="vendor-banner-content">
+
+
+    <!-- Sub-header Status & Metrics Strip -->
+
+    <div class="sub-header-strip">
+
+      <!-- Active Vendor Detection Badge -->
+
+      <div id="vendor-banner" class="vendor-banner" style="display: none;">
+
         <span id="vendor-banner-icon" class="vendor-banner-icon">🍀</span>
-        <div class="vendor-banner-text">
-          <div class="vendor-banner-title-row">
-            <span id="vendor-banner-title" class="vendor-banner-title">Clover POS</span>
-            <span id="vendor-banner-badge" class="vendor-banner-badge">Auto-Detected</span>
-            <span id="vendor-banner-confidence" class="vendor-banner-confidence">100% Match</span>
-          </div>
-          <span id="vendor-banner-subtitle" class="vendor-banner-subtitle">Source: Clover_POS_Export.xlsx</span>
+
+        <span id="vendor-banner-title" class="vendor-banner-title">Clover POS</span>
+
+        <span id="vendor-banner-badge" class="vendor-banner-badge">Auto-Detected</span>
+
+        <span class="vendor-banner-divider">·</span>
+
+        <span id="vendor-banner-subtitle" class="vendor-banner-subtitle">Source: Clover_POS_Export.xlsx</span>
+
+        <!-- Hidden elements preserved for JS event listeners / compatibility -->
+        <span id="vendor-banner-confidence" style="display: none;"></span>
+
+        <span class="vendor-banner-hint" style="display: none;"></span>
+
+        <button id="btn-banner-export" style="display: none;"></button>
+
+        <button id="btn-banner-change" style="display: none;"></button>
+
+      </div>
+
+
+
+      <!-- Quick Metrics Statistics Bar -->
+
+      <section class="stats-bar" id="stats-bar">
+
+        <span id="stat-system" style="display: none;">—</span>
+
+        <div class="stat-pill"><span class="stat-label">Categories:</span> <strong id="stat-categories">0</strong></div>
+
+        <div class="stat-pill"><span class="stat-label">Items:</span> <strong id="stat-items">0</strong></div>
+
+        <div class="stat-pill"><span class="stat-label">Modifier Groups:</span> <strong id="stat-modgroups">0</strong></div>
+
+        <div class="stat-pill" id="stat-audit-pill"><strong id="stat-audit">0</strong></div>
+
+        <div class="stat-pill" id="stat-kr-pill"><span class="stat-label">🇰🇷</span> <strong id="stat-kr">0</strong></div>
+
+        <div class="stat-pill stat-cash-discount-pill" id="stat-cash-discount-pill" style="display: none;">
+
+          <span class="stat-label">Orig:</span> <strong id="stat-cash-discount-val">÷1.04</strong>
+
         </div>
-      </div>
-      <div class="vendor-banner-actions">
-        <span class="vendor-banner-hint">💡 Drag & drop any .xlsx file anywhere to auto-detect</span>
-        <button id="btn-banner-export" class="btn btn-export btn-sm" title="Export this menu tree to Excel (.xlsx)">
-          📥 Export
-        </button>
-        <button id="btn-banner-change" class="btn btn-outline btn-sm" title="Upload a different menu file">
-          📂 Choose Different File
-        </button>
-      </div>
+
+        <div class="stat-pill search-results-pill" id="search-count" style="display: none;">
+
+          <strong id="search-matches">0</strong> matches
+
+        </div>
+
+      </section>
+
     </div>
 
-    <!-- Sub-header Statistics Bar -->
-    <section class="stats-bar" id="stats-bar">
-      <div class="stat-pill"><span class="stat-label">System:</span> <strong id="stat-system">—</strong></div>
-      <div class="stat-pill"><span class="stat-label">Categories:</span> <strong id="stat-categories">0</strong></div>
-      <div class="stat-pill"><span class="stat-label">Items:</span> <strong id="stat-items">0</strong></div>
-      <div class="stat-pill"><span class="stat-label">Modifier Groups:</span> <strong id="stat-modgroups">0</strong></div>
-      <div class="stat-pill" id="stat-audit-pill"><span class="stat-label">Audit Issues:</span> <strong id="stat-audit">0</strong></div>
-      <div class="stat-pill" id="stat-kr-pill"><span class="stat-label">🇰🇷 Bilingual:</span> <strong id="stat-kr">0</strong></div>
-      <div class="stat-pill stat-cash-discount-pill" id="stat-cash-discount-pill" style="display: none;">
-        <span class="stat-label">💵 Orig Price:</span> <strong id="stat-cash-discount-val">÷1.04</strong>
-      </div>
-      <div class="stat-pill search-results-pill" id="search-count" style="display: none;">
-        <span>Matches found:</span> <strong id="search-matches">0</strong>
-      </div>
-    </section>
+
 
     <!-- Main Dual-Pane Workspace -->
-    <main class="workspace">
+
+    <main class="workspace" id="workspace">
+
       <!-- Left Pane: Interactive Menu Tree -->
+
       <section class="pane tree-pane" id="tree-pane">
+
         <div class="pane-header">
-          <h2>Menu Hierarchy</h2>
-          <span class="badge-legend">
-            <span class="badge badge-category">Category</span>
-            <span class="badge badge-item">Item</span>
-            <span class="badge badge-modgroup">Group</span>
-            <span class="badge badge-modifier">Choice</span>
-          </span>
-        </div>
-        <div class="tree-viewport" id="tree-container">
-          <div class="loading-state">
-            <div class="spinner"></div>
-            <p>Loading menu tree...</p>
+
+          <div class="pane-header-title-group">
+
+            <h2>Menu Hierarchy</h2>
+
+            <div class="tree-hierarchy-legend">
+
+              <span class="legend-step legend-cat">Category</span>
+
+              <span class="legend-sep">›</span>
+
+              <span class="legend-step legend-item">Item</span>
+
+              <span class="legend-sep">›</span>
+
+              <span class="legend-step legend-grp">Group</span>
+
+              <span class="legend-sep">›</span>
+
+              <span class="legend-step legend-mod">Choice</span>
+
+            </div>
+
           </div>
+
+          <button id="btn-show-inspector" class="btn btn-outline btn-sm" style="display: none;" title="Open Node Inspector Pane">
+
+            📋 Inspector ❯
+
+          </button>
+
         </div>
+
+        <div class="tree-viewport" id="tree-container">
+
+          <div class="loading-state">
+
+            <div class="spinner"></div>
+
+            <p>Loading menu tree...</p>
+
+          </div>
+
+        </div>
+
       </section>
+
+
 
       <!-- Right Pane: Node Details Inspector -->
+
       <section class="pane inspector-pane" id="inspector-pane">
+
         <div class="pane-header">
-          <h2>Node Inspector</h2>
-          <span class="pane-subtitle" id="inspector-node-type">No selection</span>
-        </div>
-        <div class="inspector-viewport" id="inspector-content">
-          <div class="empty-inspector">
-            <div class="empty-icon">👆</div>
-            <h3>Select a Node to Inspect</h3>
-            <p>Click on any Category, Item, Modifier Group, or Modifier in the left pane to view its full pricing, routing, and vendor metadata.</p>
+
+          <div class="pane-header-title-group">
+
+            <h2>Node Inspector</h2>
+
+            <span class="pane-subtitle" id="inspector-node-type">No selection</span>
+
           </div>
+
+          <button id="btn-collapse-inspector" class="btn btn-ghost btn-sm btn-collapse-inspector" title="Collapse Inspector to view wide menu details">
+
+            ◀ Collapse
+
+          </button>
+
         </div>
+
+        <div class="inspector-viewport" id="inspector-content">
+
+          <div class="empty-inspector">
+
+            <div class="empty-icon">📋</div>
+
+            <h3>Select an Item to Inspect</h3>
+
+            <p>Click on any Category, Item, Modifier Group, or Choice in the menu tree to view its pricing, routing, and configuration.</p>
+
+          </div>
+
+        </div>
+
       </section>
+
     </main>
+
   </div>
+
+
 
   <!-- Drag and Drop Overlay -->
+
   <div id="drop-overlay" class="drop-overlay" style="display: none;">
+
     <div class="drop-modal">
+
       <div class="drop-icon">📥</div>
+
       <h3>Drop Excel File Here</h3>
+
       <p>Release to auto-detect POS format (Clover or KwickPOS) and visualize the menu hierarchy.</p>
+
     </div>
+
   </div>
+
+
 
   <!-- Excel Export Dialog Modal -->
+
   <div id="export-modal" class="modal-overlay" style="display: none;">
+
     <div class="modal-card">
+
       <div class="modal-header">
+
         <div class="modal-title-row">
+
           <span class="modal-icon">📊</span>
+
           <div>
+
             <h3 class="modal-title">Export Menu Tree to Excel</h3>
+
             <p class="modal-subtitle">Download as a fully compliant POS Excel spreadsheet (.xlsx)</p>
+
           </div>
+
         </div>
+
         <button id="btn-close-export-modal" class="modal-close" title="Close dialog">✕</button>
+
       </div>
+
+
 
       <div class="modal-body">
+
         <!-- Target POS Format -->
+
         <div class="form-group">
+
           <label class="form-label">Target POS Format:</label>
+
           <div class="format-options">
+
             <label class="format-card active" id="format-card-clover">
+
               <input type="radio" name="export-format" value="clover" id="format-radio-clover" checked>
+
               <div class="format-card-content">
+
                 <div class="format-name">🍀 Clover POS</div>
+
                 <div class="format-desc">Multi-sheet: Items, Modifier Groups, Categories & Sort Orders</div>
+
               </div>
+
             </label>
+
             <label class="format-card" id="format-card-kwickpos">
+
               <input type="radio" name="export-format" value="kwickpos" id="format-radio-kwickpos">
+
               <div class="format-card-content">
+
                 <div class="format-name">⚡ KwickPOS</div>
+
                 <div class="format-desc">Bilingual UTF-8 Korean/English: Category, Items, Global Modifiers</div>
+
               </div>
+
             </label>
+
           </div>
+
         </div>
+
+
 
         <!-- File Name Input -->
+
         <div class="form-group">
+
           <label class="form-label" for="export-filename-input">File Name:</label>
+
           <div class="filename-input-wrapper">
+
             <input type="text" id="export-filename-input" class="form-input" placeholder="e.g. Clover_Menu_Export_20261010.xlsx" spellcheck="false" autocomplete="off">
+
           </div>
+
           <span class="form-hint">Extension defaults to <strong>.xlsx</strong> automatically if not specified.</span>
+
         </div>
+
       </div>
+
+
 
       <div class="modal-footer">
+
         <button id="btn-cancel-export" class="btn btn-outline">Cancel</button>
+
         <button id="btn-do-export" class="btn btn-export">
+
           <span class="btn-text">📥 Download Excel File</span>
+
         </button>
+
       </div>
+
     </div>
+
   </div>
 
+
+
   <!-- Notification Toast Container -->
+
   <div id="toast-container" class="toast-container"></div>
 
+
+
   <script src="{{ url_for('static', filename='js/tree.js') }}"></script>
+
 </body>
+
 </html>
+

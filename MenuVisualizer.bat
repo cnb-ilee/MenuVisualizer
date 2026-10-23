@@ -4,15 +4,16 @@
 :: ============================================================================
 :: Double-click this file to launch the POS Menu Visualizer as a native
 :: desktop window on Windows. No command typing required!
+:: Optional test/sample flag: MenuVisualizer.bat --samples
 :: ============================================================================
 
 setlocal
 cd /d "%~dp0"
 
 if exist ".venv\Scripts\pythonw.exe" (
-    start "" ".venv\Scripts\pythonw.exe" main.py
+    start "" ".venv\Scripts\pythonw.exe" main.py %*
 ) else if exist ".venv\Scripts\python.exe" (
-    start "" ".venv\Scripts\python.exe" main.py
+    start "" ".venv\Scripts\python.exe" main.py %*
 ) else (
     echo.
     echo ============================================================================

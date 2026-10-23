@@ -107,7 +107,23 @@ def main():
         action="store_true",
         help="Run web server and auto-open in default web browser",
     )
+    parser.add_argument(
+        "--samples",
+        "--dev",
+        "--test",
+        "--demo",
+        action="store_true",
+        dest="load_samples",
+        help="Preload test/sample POS systems (Clover, KwickPOS) for development and testing",
+    )
     args = parser.parse_args()
+
+    if args.load_samples:
+        os.environ["LOAD_SAMPLES"] = "1"
+        app.config["LOAD_SAMPLES"] = True
+    else:
+        os.environ["LOAD_SAMPLES"] = "0"
+        app.config["LOAD_SAMPLES"] = False
 
     if args.server:
         run_server_only()

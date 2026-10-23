@@ -546,7 +546,7 @@ def export_to_kwickpos_excel(
             item_id_val = idx
 
         mg_list = item.get("modifier_groups", [])
-        mg_str = ", ".join(mg_list) if mg_list else None
+        mg_str = "; ".join(mg_list) if mg_list else None
 
         # Price formatting matching KwickPOS standard ('0.00', '18.20', etc.)
         try:

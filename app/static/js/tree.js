@@ -25,7 +25,9 @@
     cashDiscount: {
       enabled: false,
       percentage: 4.0,
+      mode: "divide", // "divide" for Card -> Orig (÷), "multiply" for Orig -> Card (+)
     },
+    inspectorCollapsed: false,
   };
 
   // DOM Elements Cache
@@ -49,6 +51,9 @@
     btnExpandAll: document.getElementById("btn-expand-all"),
     btnCollapseAll: document.getElementById("btn-collapse-all"),
     treeContainer: document.getElementById("tree-container"),
+    workspace: document.getElementById("workspace"),
+    btnCollapseInspector: document.getElementById("btn-collapse-inspector"),
+    btnShowInspector: document.getElementById("btn-show-inspector"),
     inspectorContent: document.getElementById("inspector-content"),
     inspectorNodeType: document.getElementById("inspector-node-type"),
     statSystem: document.getElementById("stat-system"),
@@ -62,6 +67,7 @@
     toggleCashDiscount: document.getElementById("toggle-cash-discount"),
     cashDiscountContainer: document.getElementById("cash-discount-container"),
     cashDiscountPct: document.getElementById("cash-discount-pct"),
+    cashDiscountMode: document.getElementById("cash-discount-mode"),
     cashDiscountDivisorLabel: document.getElementById("cash-discount-divisor-label"),
     statCashDiscountPill: document.getElementById("stat-cash-discount-pill"),
     statCashDiscountVal: document.getElementById("stat-cash-discount-val"),
@@ -143,6 +149,18 @@
     elements.btnCollapseAll.addEventListener("click", () => {
       expandToLevel("collapse");
     });
+
+    if (elements.btnCollapseInspector) {
+      elements.btnCollapseInspector.addEventListener("click", () => {
+        toggleInspector(true);
+      });
+    }
+
+    if (elements.btnShowInspector) {
+      elements.btnShowInspector.addEventListener("click", () => {
+        toggleInspector(false);
+      });
+    }
 
     // Excel Export Dialog Triggers
     if (elements.btnExportExcel) {
@@ -250,6 +268,24 @@
       elements.cashDiscountPct.addEventListener("input", handlePctChange);
       elements.cashDiscountPct.addEventListener("change", handlePctChange);
     }
+
+    if (elements.cashDiscountMode) {
+      elements.cashDiscountMode.addEventListener("change", (e) => {
+        state.cashDiscount.mode = e.target.value;
+        try {
+          localStorage.setItem("menuviz_cash_discount_user_mode", "1");
+        } catch (_) {}
+        saveCashDiscountSettings();
+        updateCashDiscountStatPill();
+        refreshTreePriceDisplays();
+        showToast(
+          state.cashDiscount.mode === "multiply"
+            ? `Original Price → Card (+${state.cashDiscount.percentage.toFixed(1)}%) mode active`
+            : `Card Price → Original Price (÷${(1 + state.cashDiscount.percentage / 100).toFixed(2)}) mode active`,
+          "info"
+        );
+      });
+    }
   }
 
   // ------------------------------------------------------------------
@@ -265,6 +301,9 @@
         if (typeof parsed.percentage === "number" && !isNaN(parsed.percentage) && parsed.percentage >= 0) {
           state.cashDiscount.percentage = parsed.percentage;
         }
+        if (parsed.mode === "multiply" || parsed.mode === "divide") {
+          state.cashDiscount.mode = parsed.mode;
+        }
       }
     } catch (_) {}
 
@@ -277,6 +316,9 @@
     if (elements.cashDiscountPct) {
       elements.cashDiscountPct.value = state.cashDiscount.percentage;
     }
+    if (elements.cashDiscountMode) {
+      elements.cashDiscountMode.value = state.cashDiscount.mode;
+    }
     updateCashDiscountStatPill();
   }
 
@@ -287,25 +329,72 @@
   }
 
   function updateCashDiscountStatPill() {
-    const divisor = 1 + (state.cashDiscount.percentage / 100);
+    const isMultiply = (state.cashDiscount.mode === "multiply");
+    const factor = 1 + (state.cashDiscount.percentage / 100);
     if (elements.cashDiscountDivisorLabel) {
-      elements.cashDiscountDivisorLabel.textContent = `%(÷${divisor.toFixed(2)})`;
+      elements.cashDiscountDivisorLabel.textContent = isMultiply ? `%(×${factor.toFixed(2)})` : `%(÷${factor.toFixed(2)})`;
     }
     if (!elements.statCashDiscountPill || !elements.statCashDiscountVal) return;
     if (state.cashDiscount.enabled) {
       elements.statCashDiscountPill.style.display = "inline-flex";
-      elements.statCashDiscountVal.textContent = `÷${divisor.toFixed(2)}`;
-      elements.statCashDiscountPill.title = `Original Price active: Original Price = Current Menu Price ÷ ${divisor.toFixed(2)} (Cash Discount ${state.cashDiscount.percentage.toFixed(1)}%)`;
+      elements.statCashDiscountVal.textContent = isMultiply ? `+${state.cashDiscount.percentage.toFixed(1)}%` : `÷${factor.toFixed(2)}`;
+      elements.statCashDiscountPill.title = isMultiply
+        ? `Dual Pricing active: Card Price = Original Price × ${factor.toFixed(2)} (+${state.cashDiscount.percentage.toFixed(1)}%)`
+        : `Original Price active: Original Price = Current Menu Price ÷ ${factor.toFixed(2)} (-${state.cashDiscount.percentage.toFixed(1)}%)`;
     } else {
       elements.statCashDiscountPill.style.display = "none";
     }
   }
 
-  function calculateOriginalPrice(currentPrice) {
+  function calculateSecondaryPrice(currentPrice) {
     if (typeof currentPrice !== "number" || isNaN(currentPrice)) return 0.0;
-    const divisor = 1 + (state.cashDiscount.percentage / 100);
-    if (divisor <= 0) return currentPrice;
-    return Math.round((currentPrice / divisor) * 100) / 100;
+    const factor = 1 + (state.cashDiscount.percentage / 100);
+    if (state.cashDiscount.mode === "multiply") {
+      return Math.round(currentPrice * factor * 100) / 100;
+    } else {
+      if (factor <= 0) return currentPrice;
+      return Math.round((currentPrice / factor) * 100) / 100;
+    }
+  }
+
+  function calculateOriginalPrice(currentPrice) {
+    return calculateSecondaryPrice(currentPrice);
+  }
+
+  function autoDetectPricingMode(tree) {
+    if (!tree) return;
+    try {
+      if (localStorage.getItem("menuviz_cash_discount_user_mode") === "1") {
+        return; // User has made an explicit choice, don't overwrite
+      }
+    } catch (_) {}
+
+    let roundCount = 0;
+    let totalPriced = 0;
+
+    function checkNode(node) {
+      if (node.details && typeof node.details.base_price === "number" && node.details.base_price > 0) {
+        totalPriced++;
+        const cents = Math.round((node.details.base_price * 100)) % 100;
+        if ([0, 50, 99, 95, 49, 25, 75].includes(cents)) {
+          roundCount++;
+        }
+      }
+      if (node.children) {
+        node.children.forEach(checkNode);
+      }
+    }
+    checkNode(tree);
+
+    if (totalPriced > 0) {
+      const isRoundOriginal = (roundCount / totalPriced) >= 0.65;
+      const detectedMode = isRoundOriginal ? "multiply" : "divide";
+      state.cashDiscount.mode = detectedMode;
+      if (elements.cashDiscountMode) {
+        elements.cashDiscountMode.value = detectedMode;
+      }
+      updateCashDiscountStatPill();
+    }
   }
 
   function refreshTreePriceDisplays() {
@@ -333,7 +422,7 @@
     if (state.selectedNode) {
       const selectedEl = elements.treeContainer.querySelector(`.tree-node[data-node-id="${state.selectedNode.id}"]`);
       if (selectedEl) {
-        const target = selectedEl.querySelector(":scope > details > summary") || selectedEl.querySelector(":scope > .tree-leaf") || selectedEl;
+        const target = selectedEl.querySelector(":scope > details > summary") || selectedEl.querySelector(".tree-leaf") || selectedEl;
         target.classList.add("selected");
       }
       renderInspector(state.selectedNode);
@@ -615,33 +704,42 @@
 
     if (isClover) {
       elements.vendorBanner.classList.add("vendor-banner-clover");
-      elements.vendorBannerIcon.textContent = "🍀";
-      elements.vendorBannerTitle.textContent = "Clover POS";
+      if (elements.vendorBannerIcon) elements.vendorBannerIcon.textContent = "🍀";
+      if (elements.vendorBannerTitle) elements.vendorBannerTitle.textContent = "Clover POS";
     } else if (isKwick) {
       elements.vendorBanner.classList.add("vendor-banner-kwickpos");
-      elements.vendorBannerIcon.textContent = "⚡";
-      elements.vendorBannerTitle.textContent = "KwickPOS";
+      if (elements.vendorBannerIcon) elements.vendorBannerIcon.textContent = "⚡";
+      if (elements.vendorBannerTitle) elements.vendorBannerTitle.textContent = "KwickPOS";
     } else {
-      elements.vendorBannerIcon.textContent = "📋";
-      elements.vendorBannerTitle.textContent = systemInfo.name || "POS Menu";
+      if (elements.vendorBannerIcon) elements.vendorBannerIcon.textContent = "📋";
+      if (elements.vendorBannerTitle) elements.vendorBannerTitle.textContent = (systemInfo && systemInfo.name) || "POS Menu";
     }
 
     if (detection && typeof detection.confidence === "number") {
-      elements.vendorBannerConfidence.style.display = "inline-block";
-      elements.vendorBannerConfidence.textContent = `${Math.round(detection.confidence * 100)}% Match`;
-      elements.vendorBannerBadge.textContent = "Auto-Detected";
+      if (elements.vendorBannerConfidence) {
+        elements.vendorBannerConfidence.style.display = "inline-block";
+        elements.vendorBannerConfidence.textContent = `${Math.round(detection.confidence * 100)}% Match`;
+      }
+      if (elements.vendorBannerBadge) {
+        elements.vendorBannerBadge.textContent = "Auto-Detected";
+      }
     } else {
-      elements.vendorBannerConfidence.style.display = "inline-block";
-      elements.vendorBannerConfidence.textContent = "100% Match";
-      elements.vendorBannerBadge.textContent = systemInfo.is_uploaded ? "Imported File" : "Standard Export";
+      if (elements.vendorBannerConfidence) {
+        elements.vendorBannerConfidence.style.display = "inline-block";
+        elements.vendorBannerConfidence.textContent = "100% Match";
+      }
+      if (elements.vendorBannerBadge) {
+        elements.vendorBannerBadge.textContent = (systemInfo && systemInfo.is_uploaded) ? "Imported File" : "Standard Export";
+      }
     }
 
     const filename =
       (detection && detection.filename) ||
-      systemInfo.original_filename ||
-      systemInfo.default_filename ||
-      systemInfo.name;
-    elements.vendorBannerSubtitle.textContent = `Active File: ${filename}`;
+      (systemInfo && (systemInfo.original_filename || systemInfo.default_filename || systemInfo.name)) ||
+      "";
+    if (elements.vendorBannerSubtitle) {
+      elements.vendorBannerSubtitle.textContent = `Active File: ${filename}`;
+    }
   }
 
   // ------------------------------------------------------------------
@@ -744,6 +842,8 @@
   // ------------------------------------------------------------------
 
   function renderTree(rootNode, defaultOpen = true) {
+    if (!elements.treeContainer) return;
+    autoDetectPricingMode(rootNode);
     elements.treeContainer.innerHTML = "";
     if (!rootNode || !rootNode.children || rootNode.children.length === 0) {
       showEmptyState("The selected POS export does not contain any categories.");
@@ -777,23 +877,33 @@
 
     // 1. For Item nodes: print base price if it exists (> 0). If it does not, do not print it.
     if (typeof node.details.base_price === "number" && node.details.base_price > 0) {
-      const cashBase = node.details.base_price;
+      const menuBase = node.details.base_price;
       const pill = document.createElement("span");
 
       if (cdActive) {
-        const divisor = 1 + (cdPct / 100);
-        const origBase = calculateOriginalPrice(cashBase);
+        const isMultiply = (state.cashDiscount.mode === "multiply");
+        const factor = 1 + (cdPct / 100);
+        const secondBase = calculateSecondaryPrice(menuBase);
         pill.className = "node-price-pill node-dual-price-pill";
-        pill.innerHTML = `
-          <span class="cash-price" title="Original Price (Current ÷ ${divisor.toFixed(2)})">💵 &dollar;${origBase.toFixed(2)}</span>
-          <span class="card-price-divider">/</span>
-          <span class="card-price" title="Current Menu Price">&dollar;${cashBase.toFixed(2)}</span>
-        `;
-        pill.title = `Original Price: $${origBase.toFixed(2)} (Current $${cashBase.toFixed(2)} ÷ ${divisor.toFixed(2)}) | Current Menu Price: $${cashBase.toFixed(2)}`;
+        if (isMultiply) {
+          pill.innerHTML = `
+            <span class="cash-price" title="Original Cash Price">&dollar;${menuBase.toFixed(2)}</span>
+            <span class="card-price-divider">/</span>
+            <span class="card-price" title="Card Price (+${cdPct.toFixed(1)}%)">💳 &dollar;${secondBase.toFixed(2)}</span>
+          `;
+          pill.title = `Original (Cash): $${menuBase.toFixed(2)} | Card (+${cdPct.toFixed(1)}%): $${secondBase.toFixed(2)}`;
+        } else {
+          pill.innerHTML = `
+            <span class="cash-price" title="Original Price (Current ÷ ${factor.toFixed(2)})">💵 &dollar;${secondBase.toFixed(2)}</span>
+            <span class="card-price-divider">/</span>
+            <span class="card-price" title="Current Menu Price">&dollar;${menuBase.toFixed(2)}</span>
+          `;
+          pill.title = `Original Price: $${secondBase.toFixed(2)} (Current $${menuBase.toFixed(2)} ÷ ${factor.toFixed(2)}) | Current Menu Price: $${menuBase.toFixed(2)}`;
+        }
       } else {
         pill.className = "node-price-pill";
-        pill.textContent = `$${cashBase.toFixed(2)}`;
-        pill.title = `Base Price: $${cashBase.toFixed(2)}`;
+        pill.textContent = `$${menuBase.toFixed(2)}`;
+        pill.title = `Base Price: $${menuBase.toFixed(2)}`;
       }
       return pill;
     }
@@ -814,26 +924,45 @@
         const pill = document.createElement("span");
 
         if (cdActive) {
-          const divisor = 1 + (cdPct / 100);
-          const origModPrice = calculateOriginalPrice(modCashPrice);
+          const isMultiply = (state.cashDiscount.mode === "multiply");
+          const factor = 1 + (cdPct / 100);
+          const secondModPrice = calculateSecondaryPrice(modCashPrice);
           pill.className = "node-price-pill node-mod-price-pill node-dual-price-pill node-mod-dual-pill";
 
           if (itemBasePrice !== null) {
             const currentFinal = itemBasePrice + modCashPrice;
-            const origFinal = calculateOriginalPrice(currentFinal);
-            pill.innerHTML = `
-              <span class="cash-price" title="Original Option & Final (÷${divisor.toFixed(2)})">💵 +&dollar;${origModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${origFinal.toFixed(2)})</span></span>
-              <span class="card-price-divider">/</span>
-              <span class="card-price" title="Current Menu Option & Final">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${currentFinal.toFixed(2)})</span></span>
-            `;
-            pill.title = `Original: +$${origModPrice.toFixed(2)} (Total $${origFinal.toFixed(2)}) | Current: +$${modCashPrice.toFixed(2)} (Total $${currentFinal.toFixed(2)})`;
+            const secondFinal = calculateSecondaryPrice(currentFinal);
+            if (isMultiply) {
+              pill.innerHTML = `
+                <span class="cash-price" title="Original Option & Final">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${currentFinal.toFixed(2)})</span></span>
+                <span class="card-price-divider">/</span>
+                <span class="card-price" title="Card Option & Final (+${cdPct.toFixed(1)}%)">💳 +&dollar;${secondModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${secondFinal.toFixed(2)})</span></span>
+              `;
+              pill.title = `Original: +$${modCashPrice.toFixed(2)} (Total $${currentFinal.toFixed(2)}) | Card (+${cdPct.toFixed(1)}%): +$${secondModPrice.toFixed(2)} (Total $${secondFinal.toFixed(2)})`;
+            } else {
+              pill.innerHTML = `
+                <span class="cash-price" title="Original Option & Final (÷${factor.toFixed(2)})">💵 +&dollar;${secondModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${secondFinal.toFixed(2)})</span></span>
+                <span class="card-price-divider">/</span>
+                <span class="card-price" title="Current Menu Option & Final">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${currentFinal.toFixed(2)})</span></span>
+              `;
+              pill.title = `Original: +$${secondModPrice.toFixed(2)} (Total $${secondFinal.toFixed(2)}) | Current: +$${modCashPrice.toFixed(2)} (Total $${currentFinal.toFixed(2)})`;
+            }
           } else {
-            pill.innerHTML = `
-              <span class="cash-price" title="Original Option Surcharge (÷${divisor.toFixed(2)})">💵 +&dollar;${origModPrice.toFixed(2)}</span>
-              <span class="card-price-divider">/</span>
-              <span class="card-price" title="Current Option Surcharge">+&dollar;${modCashPrice.toFixed(2)}</span>
-            `;
-            pill.title = `Option Surcharge: Original +$${origModPrice.toFixed(2)} | Current +$${modCashPrice.toFixed(2)}`;
+            if (isMultiply) {
+              pill.innerHTML = `
+                <span class="cash-price" title="Original Option Surcharge">+&dollar;${modCashPrice.toFixed(2)}</span>
+                <span class="card-price-divider">/</span>
+                <span class="card-price" title="Card Option Surcharge (+${cdPct.toFixed(1)}%)">💳 +&dollar;${secondModPrice.toFixed(2)}</span>
+              `;
+              pill.title = `Option Surcharge: Original +$${modCashPrice.toFixed(2)} | Card (+${cdPct.toFixed(1)}%) +$${secondModPrice.toFixed(2)}`;
+            } else {
+              pill.innerHTML = `
+                <span class="cash-price" title="Original Option Surcharge (÷${factor.toFixed(2)})">💵 +&dollar;${secondModPrice.toFixed(2)}</span>
+                <span class="card-price-divider">/</span>
+                <span class="card-price" title="Current Option Surcharge">+&dollar;${modCashPrice.toFixed(2)}</span>
+              `;
+              pill.title = `Option Surcharge: Original +$${secondModPrice.toFixed(2)} | Current +$${modCashPrice.toFixed(2)}`;
+            }
           }
         } else {
           pill.className = "node-price-pill node-mod-price-pill";
@@ -862,6 +991,264 @@
     printPill.textContent = `🖨️ ${node.details.printers.join(", ")}`;
     printPill.title = `Printers: ${node.details.printers.join(", ")}`;
     return printPill;
+  }
+
+
+  // ------------------------------------------------------------------
+  // Inspector Collapse & Node Editing Helpers
+  // ------------------------------------------------------------------
+
+  function toggleInspector(collapsed) {
+    state.inspectorCollapsed = collapsed;
+    if (elements.workspace) {
+      elements.workspace.classList.toggle("inspector-collapsed", collapsed);
+    }
+    if (elements.btnShowInspector) {
+      elements.btnShowInspector.style.display = collapsed ? "inline-flex" : "none";
+    }
+    if (!collapsed && state.selectedNode) {
+      renderInspector(state.selectedNode);
+    }
+  }
+
+  function createExpandedInfo(node) {
+    const container = document.createElement("div");
+    container.className = "node-expanded-info";
+    const type = (node.type || "").toLowerCase();
+    const details = node.details || {};
+
+    if (type === "category") {
+      const childCount = Array.isArray(node.children) ? node.children.length : 0;
+      container.innerHTML += `<span class="exp-tag">📦 <strong>${childCount}</strong> Items</span>`;
+      if (details.menu_name) {
+        container.innerHTML += `<span class="exp-tag">📋 <strong>${escapeHtml(details.menu_name)}</strong></span>`;
+      }
+    } else if (type === "item") {
+      if (details.sku) {
+        container.innerHTML += `<span class="exp-tag exp-tag-sku">🏷️ ${escapeHtml(details.sku)}</span>`;
+      }
+      if (typeof details.cost === "number" && details.cost > 0) {
+        container.innerHTML += `<span class="exp-tag">Cost: <strong>$${details.cost.toFixed(2)}</strong></span>`;
+      }
+      if (details.taxable !== undefined) {
+        container.innerHTML += `<span class="exp-tag">${details.taxable !== false ? 'Taxable' : 'Non-tax'}</span>`;
+      }
+      if (details.extra_fields) {
+        const entries = Object.entries(details.extra_fields);
+        entries.slice(0, 3).forEach(([k, v]) => {
+          if (v !== null && v !== undefined && v !== "") {
+            container.innerHTML += `<span class="exp-tag exp-tag-extra" title="${escapeHtml(k)}: ${escapeHtml(String(v))}">${escapeHtml(k)}: <strong>${escapeHtml(String(v))}</strong></span>`;
+          }
+        });
+      }
+    } else if (type === "modifier_group") {
+      const minVal = details.min_select !== null && details.min_select !== undefined ? details.min_select : 0;
+      const maxVal = details.max_select !== null && details.max_select !== undefined ? details.max_select : "∞";
+      container.innerHTML += `<span class="exp-tag exp-tag-rule">Min: <strong>${minVal}</strong>, Max: <strong>${maxVal}</strong></span>`;
+      if (details.auto_popup) {
+        container.innerHTML += `<span class="exp-tag">⚡ Auto-Popup</span>`;
+      }
+      const choiceCount = Array.isArray(node.children) ? node.children.length : 0;
+      container.innerHTML += `<span class="exp-tag"><strong>${choiceCount}</strong> Options</span>`;
+    } else if (type === "modifier") {
+      if (details.max_qty !== null && details.max_qty !== undefined && details.max_qty > 1) {
+        container.innerHTML += `<span class="exp-tag">Max: <strong>${details.max_qty}</strong></span>`;
+      }
+      if (details.required_qty !== null && details.required_qty !== undefined && details.required_qty > 0) {
+        container.innerHTML += `<span class="exp-tag">Req: <strong>${details.required_qty}</strong></span>`;
+      }
+      if (details.extra_fields) {
+        const entries = Object.entries(details.extra_fields);
+        entries.slice(0, 2).forEach(([k, v]) => {
+          if (v !== null && v !== undefined && v !== "") {
+            container.innerHTML += `<span class="exp-tag exp-tag-extra" title="${escapeHtml(k)}: ${escapeHtml(String(v))}">${escapeHtml(k)}: <strong>${escapeHtml(String(v))}</strong></span>`;
+          }
+        });
+      }
+    }
+
+    return container;
+  }
+
+  let saveFlashTimer = null;
+  function triggerSaveStatusFlash() {
+    const statusEl = document.getElementById("inspector-save-status");
+    if (!statusEl) return;
+    statusEl.textContent = "✓ Saved";
+    statusEl.classList.add("saved-flash");
+    clearTimeout(saveFlashTimer);
+    saveFlashTimer = setTimeout(() => {
+      statusEl.classList.remove("saved-flash");
+      statusEl.textContent = "✓ Live Editable";
+    }, 700);
+  }
+
+  function updateTreeNodeDOM(node) {
+    if (!node || !node.id) return;
+    const treeNodeEl = elements.treeContainer.querySelector(`.tree-node[data-node-id="${node.id}"]`);
+    if (!treeNodeEl) return;
+
+    treeNodeEl.dataset.nodeName = (node.name || "").toLowerCase();
+    treeNodeEl.dataset.nodeAlt = (node.alt_name || "").toLowerCase();
+
+    const targetRow = treeNodeEl.querySelector("summary") || treeNodeEl.querySelector(".tree-leaf");
+    if (!targetRow) return;
+
+    // 1. Update label & alt name
+    let labelEl = targetRow.querySelector(".node-label");
+    if (labelEl) {
+      labelEl.textContent = node.name || "Unnamed";
+      if (node.alt_name && node.alt_name !== node.name) {
+        const altSpan = document.createElement("span");
+        altSpan.className = "node-alt-name";
+        altSpan.textContent = ` (${node.alt_name})`;
+        labelEl.appendChild(altSpan);
+      }
+    }
+
+    // 2. Update price pill
+    const oldPricePill = targetRow.querySelector(".node-price-pill");
+    const newPricePill = createPricePill(node);
+    if (oldPricePill && newPricePill) {
+      oldPricePill.replaceWith(newPricePill);
+    } else if (oldPricePill && !newPricePill) {
+      oldPricePill.remove();
+    } else if (!oldPricePill && newPricePill) {
+      if (labelEl && labelEl.nextSibling) {
+        targetRow.insertBefore(newPricePill, labelEl.nextSibling);
+      } else {
+        targetRow.appendChild(newPricePill);
+      }
+    }
+
+    // 3. Update printer pill
+    const oldPrinterPill = targetRow.querySelector(".node-printer-pill");
+    const newPrinterPill = createPrinterPill(node);
+    if (oldPrinterPill && newPrinterPill) {
+      oldPrinterPill.replaceWith(newPrinterPill);
+    } else if (oldPrinterPill && !newPrinterPill) {
+      oldPrinterPill.remove();
+    } else if (!oldPrinterPill && newPrinterPill) {
+      targetRow.appendChild(newPrinterPill);
+    }
+
+    // 4. Update expanded info
+    const oldExp = targetRow.querySelector(".node-expanded-info");
+    const newExp = createExpandedInfo(node);
+    if (oldExp) {
+      oldExp.replaceWith(newExp);
+    } else {
+      targetRow.appendChild(newExp);
+    }
+  }
+
+  function getExcelColumnSchema(system, nodeType) {
+    const sys = (system || "").toLowerCase();
+    const isKwick = sys.includes("kwick");
+    const t = (nodeType || "").toLowerCase();
+
+    if (isKwick) {
+      if (t === "category") {
+        return {
+          sheet: "Category",
+          fields: [
+            { key: "name", label: "Category Name", type: "text" },
+            { key: "alt_name", label: "Category Alt Name", type: "text" },
+            { key: "menu_name", label: "Menu Name", type: "text" },
+            { key: "menu_alt_name", label: "Menu Alt Name", type: "text" },
+          ]
+        };
+      }
+      if (t === "item") {
+        return {
+          sheet: "Items",
+          fields: [
+            { key: "name", label: "Item Name", type: "text" },
+            { key: "alt_name", label: "Item Alt Name", type: "text" },
+            { key: "price", label: "Price", type: "currency" },
+            { key: "cost", label: "Cost", type: "currency" },
+            { key: "sku", label: "Short Name", type: "text" },
+            { key: "taxable", label: "Taxable", type: "boolean" },
+            { key: "discountable", label: "Discountable", type: "boolean" },
+          ]
+        };
+      }
+      if (t === "modifier_group") {
+        return {
+          sheet: "Global Modifiers",
+          fields: [
+            { key: "name", label: "Group Name", type: "text" },
+            { key: "alt_name", label: "Group Alt Name", type: "text" },
+            { key: "min_select", label: "Min", type: "number" },
+            { key: "max_select", label: "Max", type: "number" },
+          ]
+        };
+      }
+      if (t === "modifier") {
+        return {
+          sheet: "Global Modifiers",
+          fields: [
+            { key: "name", label: "Modifier Name", type: "text" },
+            { key: "alt_name", label: "Modifier Alt Name", type: "text" },
+            { key: "price", label: "Price", type: "currency" },
+          ]
+        };
+      }
+    }
+
+    // Clover POS (or default)
+    if (t === "category") {
+      return {
+        sheet: "Categories",
+        fields: [
+          { key: "name", label: "Category Name", type: "text" },
+          { key: "alt_name", label: "Alternate Name", type: "text" },
+        ]
+      };
+    }
+    if (t === "item") {
+      return {
+        sheet: "Items",
+        fields: [
+          { key: "name", label: "Name", type: "text" },
+          { key: "alt_name", label: "Alternate Name", type: "text" },
+          { key: "price", label: "Price", type: "currency" },
+          { key: "cost", label: "Cost", type: "currency" },
+          { key: "sku", label: "SKU", type: "text" },
+          { key: "printers", label: "Printer Labels", type: "text", placeholder: "e.g. KDS, Kitchen" },
+          { key: "taxable", label: "Default tax rates?", type: "boolean" },
+        ]
+      };
+    }
+    if (t === "modifier_group") {
+      return {
+        sheet: "Modifier Groups",
+        fields: [
+          { key: "name", label: "Modifier Group Name", type: "text" },
+          { key: "auto_popup", label: "Pop up Automatically?", type: "boolean" },
+        ]
+      };
+    }
+    if (t === "modifier") {
+      return {
+        sheet: "Modifier Groups",
+        fields: [
+          { key: "name", label: "Modifier", type: "text" },
+          { key: "price", label: "Price", type: "currency" },
+          { key: "required_qty", label: "Required Quantity", type: "number" },
+          { key: "max_qty", label: "Max Quantity", type: "number" },
+        ]
+      };
+    }
+
+    return {
+      sheet: "Sheet1",
+      fields: [
+        { key: "name", label: "Name", type: "text" },
+        { key: "alt_name", label: "Alternate Name", type: "text" },
+        { key: "price", label: "Price", type: "currency" },
+      ]
+    };
   }
 
   function createTreeNodeElement(node, tierType, parentContext = {}) {
@@ -944,6 +1331,9 @@
         summary.appendChild(auditPill);
       }
 
+      // Expanded node info for collapsed inspector wide view
+      summary.appendChild(createExpandedInfo(node));
+
       // Summary Click -> Select node for inspection
       summary.addEventListener("click", (e) => {
         // Allow toggle via chevron click, but always select for inspection
@@ -985,8 +1375,18 @@
       wrapper.appendChild(details);
     } else {
       // Leaf Node (e.g., standalone item without modifiers, or modifier choice)
+      const leafWrapper = document.createElement("div");
+      leafWrapper.className = "tree-leaf-wrapper";
+
       const leaf = document.createElement("div");
       leaf.className = "tree-leaf";
+
+      // Alignment spacer: matches the 14px chevron of branch nodes so badges and titles align perfectly
+      const spacer = document.createElement("span");
+      spacer.className = "tree-chevron tree-chevron-spacer";
+      spacer.setAttribute("aria-hidden", "true");
+      spacer.innerHTML = "▶";
+      leaf.appendChild(spacer);
 
       const badge = createBadge(node.type || tierType);
 
@@ -1032,11 +1432,15 @@
         leaf.appendChild(auditPill);
       }
 
+      // Expanded node info for collapsed inspector wide view
+      leaf.appendChild(createExpandedInfo(node));
+
       leaf.addEventListener("click", () => {
         selectNode(node, leaf);
       });
 
-      wrapper.appendChild(leaf);
+      leafWrapper.appendChild(leaf);
+      wrapper.appendChild(leafWrapper);
     }
 
     return wrapper;
@@ -1095,7 +1499,9 @@
 
   function renderInspector(node) {
     elements.inspectorNodeType.textContent = `${(node.type || "Node").toUpperCase()}`;
-    const details = node.details || {};
+    const details = node.details || (node.details = {});
+    const systemName = (state.currentSystem || (state.treeData && state.treeData.details && state.treeData.details.system) || "");
+    const schema = getExcelColumnSchema(systemName, node.type);
 
     const card = document.createElement("div");
     card.className = "inspector-card";
@@ -1147,21 +1553,36 @@
 
     const title = document.createElement("div");
     title.className = "inspector-title";
-    title.textContent = node.name;
+    title.textContent = node.name || "Unnamed";
+
+    const headerRight = document.createElement("div");
+    headerRight.style.display = "flex";
+    headerRight.style.alignItems = "center";
+    headerRight.style.gap = "0.45rem";
 
     const badge = createBadge(node.type);
+    const saveStatus = document.createElement("span");
+    saveStatus.id = "inspector-save-status";
+    saveStatus.className = "inspector-save-status";
+    saveStatus.textContent = "✓ Live Editable";
+
+    headerRight.appendChild(badge);
+    headerRight.appendChild(saveStatus);
+
     titleRow.appendChild(title);
-    titleRow.appendChild(badge);
+    titleRow.appendChild(headerRight);
     titleSection.appendChild(titleRow);
 
     if (node.alt_name && node.alt_name !== node.name) {
       const alt = document.createElement("div");
       alt.className = "inspector-alt-name";
+      alt.id = "inspector-alt-name-display";
       alt.textContent = `🇰🇷 Korean: ${node.alt_name}`;
       titleSection.appendChild(alt);
     } else if (details.has_korean) {
       const alt = document.createElement("div");
       alt.className = "inspector-alt-name";
+      alt.id = "inspector-alt-name-display";
       alt.textContent = `🇰🇷 Contains Korean characters (UTF-8 preserved)`;
       titleSection.appendChild(alt);
     }
@@ -1172,288 +1593,119 @@
     titleSection.appendChild(idTag);
     card.appendChild(titleSection);
 
-    // 2. Pricing & Financials (for Items & Modifiers)
-    const isItem = node.type === "item";
-    const isMod = node.type === "modifier";
-    const hasBasePrice = typeof details.base_price === "number" && details.base_price > 0;
-    const hasChoicePrice = typeof details.price === "number" && details.price > 0;
-
-    if (isItem || isMod || hasBasePrice || hasChoicePrice) {
-      const priceSection = document.createElement("div");
-      priceSection.className = "inspector-section";
-      priceSection.innerHTML = `<h4>💰 Pricing & Financials</h4>`;
-
-      const grid = document.createElement("div");
-      grid.className = "inspector-grid";
-
-      if (isItem || typeof details.base_price === "number") {
-        const basePriceVal = hasBasePrice
-          ? `<span class="inspector-value highlight-price">$${details.base_price.toFixed(2)}</span>`
-          : `<span class="inspector-value" style="color: #64748b; font-style: italic;">None (Open Price / Options)</span>`;
-
-        grid.innerHTML += `
-          <div class="inspector-item">
-            <span class="inspector-label">Base Retail Price</span>
-            ${basePriceVal}
-          </div>
-          <div class="inspector-item">
-            <span class="inspector-label">Cost of Goods</span>
-            <span class="inspector-value">${typeof details.cost === "number" && details.cost > 0 ? `$${details.cost.toFixed(2)}` : "—"}</span>
-          </div>
-          <div class="inspector-item">
-            <span class="inspector-label">SKU / Barcode</span>
-            <span class="inspector-value">${details.sku || "—"}</span>
-          </div>
-        `;
-
-        priceSection.appendChild(grid);
-
-        // Cash Discount Original Price Card for Items
-        if (state.cashDiscount.enabled && hasBasePrice) {
-          const cdPct = state.cashDiscount.percentage;
-          const currentBase = details.base_price;
-          const divisor = 1 + (cdPct / 100);
-          const origBase = calculateOriginalPrice(currentBase);
-          const diff = Math.round((currentBase - origBase) * 100) / 100;
-
-          const cdDiv = document.createElement("div");
-          cdDiv.className = "inspector-cash-discount-box";
-          cdDiv.innerHTML = `
-            <div class="inspector-cash-discount-title">
-              <span>💵 Cash Discount Original Price Breakdown</span>
-              <span class="badge" style="background: #10b981; font-size: 0.68rem;">÷${divisor.toFixed(2)} (${cdPct.toFixed(1)}%)</span>
-            </div>
-            <div class="inspector-cash-discount-grid">
-              <div class="inspector-cd-item highlight-card">
-                <span class="inspector-cd-label">Original Price (÷${divisor.toFixed(2)})</span>
-                <span class="inspector-cd-val" style="color: #047857; font-weight: 700;">💵 &dollar;${origBase.toFixed(2)}</span>
-              </div>
-              <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Current Menu Price</span>
-                <span class="inspector-cd-val card-val">&dollar;${currentBase.toFixed(2)}</span>
-              </div>
-              <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Discount Difference</span>
-                <span class="inspector-cd-val" style="color: #64748b;">-&dollar;${diff.toFixed(2)}</span>
-              </div>
-            </div>
-          `;
-          priceSection.appendChild(cdDiv);
-        }
-
-        // Multi-Channel Revenue Vectors: only when base_price exists and is > 0
-        if (details.pricing_vectors && hasBasePrice) {
-          const pv = details.pricing_vectors;
-          const vectorsDiv = document.createElement("div");
-          vectorsDiv.innerHTML = `
-            <div style="font-size: 0.8rem; font-weight: 600; color: #475569; margin-top: 0.85rem; margin-bottom: 0.35rem;">
-              📊 Multi-Channel Revenue Projections
-            </div>
-            <div class="pricing-vectors-grid">
-              <div class="pricing-vector-card">
-                <div class="vector-channel-label">Cash (-4%)</div>
-                <div class="vector-channel-price">$${pv.cash.toFixed(2)}</div>
-                <div class="vector-channel-diff diff-discount">Dual-Pricing</div>
-              </div>
-              <div class="pricing-vector-card">
-                <div class="vector-channel-label">Online (+10%)</div>
-                <div class="vector-channel-price">$${pv.online.toFixed(2)}</div>
-                <div class="vector-channel-diff diff-markup">Direct Web/App</div>
-              </div>
-              <div class="pricing-vector-card">
-                <div class="vector-channel-label">Delivery (+25%)</div>
-                <div class="vector-channel-price">$${pv.delivery.toFixed(2)}</div>
-                <div class="vector-channel-diff diff-delivery">DoorDash/Uber</div>
-              </div>
-            </div>
-          `;
-          priceSection.appendChild(vectorsDiv);
-        }
-      } else if (isMod || typeof details.price === "number") {
-        const modPrice = (typeof details.price === "number" && details.price > 0) ? details.price : 0.0;
-        const itemBasePrice = typeof node.parentItemBasePrice === "number" ? node.parentItemBasePrice : null;
-        const parentItemName = node.parentItemName || null;
-
-        const modPriceVal = hasChoicePrice
-          ? `<span class="inspector-value highlight-price">+$${details.price.toFixed(2)}</span>`
-          : `<span class="inspector-value" style="color: #64748b; font-style: italic;">$0.00 (Included)</span>`;
-
-        let finalPriceHtml = "";
-        if (itemBasePrice !== null) {
-          const finalPrice = itemBasePrice + modPrice;
-          finalPriceHtml = `
-          <div class="inspector-item">
-            <span class="inspector-label">Final Item Price</span>
-            <span class="inspector-value highlight-price" style="color: #047857; font-weight: 700;">$${finalPrice.toFixed(2)}</span>
-          </div>
-          <div class="inspector-item">
-            <span class="inspector-label">Base Item Price</span>
-            <span class="inspector-value">${parentItemName ? `${parentItemName}: ` : ""}$${itemBasePrice.toFixed(2)}</span>
-          </div>
-          `;
-        }
-
-        grid.innerHTML += `
-          <div class="inspector-item">
-            <span class="inspector-label">Choice Surcharge</span>
-            ${modPriceVal}
-          </div>
-          ${finalPriceHtml}
-          <div class="inspector-item">
-            <span class="inspector-label">Required Quantity</span>
-            <span class="inspector-value">${details.required_qty !== null && details.required_qty !== undefined ? details.required_qty : "—"}</span>
-          </div>
-          <div class="inspector-item">
-            <span class="inspector-label">Max Quantity</span>
-            <span class="inspector-value">${details.max_qty !== null && details.max_qty !== undefined ? details.max_qty : "—"}</span>
-          </div>
-        `;
-        priceSection.appendChild(grid);
-
-        // Cash Discount Original Price Card for Modifier Choice
-        if (state.cashDiscount.enabled) {
-          const cdPct = state.cashDiscount.percentage;
-          const divisor = 1 + (cdPct / 100);
-          const origMod = calculateOriginalPrice(modPrice);
-
-          let finalCdHtml = "";
-          if (itemBasePrice !== null) {
-            const currentFinal = itemBasePrice + modPrice;
-            const origFinal = calculateOriginalPrice(currentFinal);
-            finalCdHtml = `
-              <div class="inspector-cd-item highlight-card">
-                <span class="inspector-cd-label">Final Item (Original)</span>
-                <span class="inspector-cd-val" style="color: #047857; font-weight: 700;">💵 &dollar;${origFinal.toFixed(2)}</span>
-              </div>
-              <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Final Item (Current)</span>
-                <span class="inspector-cd-val card-val">&dollar;${currentFinal.toFixed(2)}</span>
-              </div>
-            `;
-          }
-
-          const cdDiv = document.createElement("div");
-          cdDiv.className = "inspector-cash-discount-box";
-          cdDiv.innerHTML = `
-            <div class="inspector-cash-discount-title">
-              <span>💵 Cash Discount Original Option Breakdown</span>
-              <span class="badge" style="background: #10b981; font-size: 0.68rem;">÷${divisor.toFixed(2)} (${cdPct.toFixed(1)}%)</span>
-            </div>
-            <div class="inspector-cash-discount-grid">
-              <div class="inspector-cd-item highlight-card">
-                <span class="inspector-cd-label">Option Surcharge (Original)</span>
-                <span class="inspector-cd-val" style="color: #047857; font-weight: 700;">💵 +&dollar;${origMod.toFixed(2)}</span>
-              </div>
-              <div class="inspector-cd-item">
-                <span class="inspector-cd-label">Option Surcharge (Current)</span>
-                <span class="inspector-cd-val card-val">+&dollar;${modPrice.toFixed(2)}</span>
-              </div>
-              ${finalCdHtml}
-            </div>
-          `;
-          priceSection.appendChild(cdDiv);
-        }
-      }
-
-      card.appendChild(priceSection);
-    }
-
-    // 3. Kitchen & Hardware Routing (for Items)
-    if (node.type === "item") {
-      const routingSection = document.createElement("div");
-      routingSection.className = "inspector-section";
-      routingSection.innerHTML = `<h4>🖨️ Kitchen & Hardware Routing</h4>`;
-
-      const printers = details.printers || [];
-      const currentSys = (state.currentSystem || (state.treeData && state.treeData.details && state.treeData.details.system) || "").toLowerCase();
-      const isKwick = currentSys.includes("kwick");
-
-      if (printers.length > 0) {
-        routingSection.innerHTML += `
-          <div class="inspector-item">
-            <span class="inspector-label">Routing Stations</span>
-            <span class="inspector-value">${printers.map(p => `<span class="node-printer-pill">🖨️ ${p}</span>`).join(" ")}</span>
-          </div>
-        `;
-      } else if (isKwick) {
-        routingSection.innerHTML += `
-          <div class="inspector-item">
-            <span class="inspector-label">Routing Status</span>
-            <span class="inspector-value" style="color: #64748b; font-style: italic;">ℹ️ Hardware stations not included in KwickPOS export</span>
-          </div>
-        `;
-      } else {
-        routingSection.innerHTML += `
-          <div class="inspector-item">
-            <span class="inspector-label">Routing Status</span>
-            <span class="inspector-value" style="color: #dc2626;">⚠️ No kitchen printers configured</span>
-          </div>
-        `;
-      }
-      card.appendChild(routingSection);
-    }
-
-    // 4. Modifier Group Rules (for Modifier Groups)
-    if (node.type === "modifier_group") {
-      const ruleSection = document.createElement("div");
-      ruleSection.className = "inspector-section";
-      ruleSection.innerHTML = `<h4>⚙️ Selection Constraints</h4>`;
-
-      const grid = document.createElement("div");
-      grid.className = "inspector-grid";
-      grid.innerHTML = `
-        <div class="inspector-item">
-          <span class="inspector-label">Auto-Popup on Register</span>
-          <span class="inspector-value">${details.auto_popup ? "✅ Yes" : "❌ No"}</span>
-        </div>
-        <div class="inspector-item">
-          <span class="inspector-label">Min Selection</span>
-          <span class="inspector-value">${details.min_select !== null ? details.min_select : "0 (Optional)"}</span>
-        </div>
-        <div class="inspector-item">
-          <span class="inspector-label">Max Selection</span>
-          <span class="inspector-value">${details.max_select !== null ? details.max_select : "Unlimited"}</span>
-        </div>
-        <div class="inspector-item">
-          <span class="inspector-label">Total Choices</span>
-          <span class="inspector-value">${node.children ? node.children.length : 0} options</span>
-        </div>
-      `;
-      ruleSection.appendChild(grid);
-      card.appendChild(ruleSection);
-    }
-
-    // 5. Vendor Extra Fields (Zero Data Loss)
-    if (details.extra_fields && Object.keys(details.extra_fields).length > 0) {
-      const extraSection = document.createElement("div");
-      extraSection.className = "inspector-section";
-      extraSection.innerHTML = `<h4>📦 Vendor Extra Fields</h4>`;
-
-      const table = document.createElement("table");
-      table.className = "extra-table";
-      table.innerHTML = `<thead><tr><th>Field</th><th>Value</th></tr></thead><tbody></tbody>`;
-      const tbody = table.querySelector("tbody");
-
-      Object.entries(details.extra_fields).forEach(([k, v]) => {
-        const row = document.createElement("tr");
-        row.innerHTML = `<th>${escapeHtml(k)}</th><td>${escapeHtml(String(v))}</td>`;
-        tbody.appendChild(row);
-      });
-
-      extraSection.appendChild(table);
-      card.appendChild(extraSection);
-    }
-
-    // 6. Raw JSON Viewer (Collapsible)
-    const jsonSection = document.createElement("details");
-    jsonSection.className = "inspector-section";
-    jsonSection.innerHTML = `
-      <summary style="cursor: pointer; font-weight: 700; font-size: 0.85rem; color: var(--text-muted);">
-        🔍 View Raw Node JSON
-      </summary>
-      <pre class="json-viewer" style="margin-top: 0.6rem;">${escapeHtml(JSON.stringify(node, null, 2))}</pre>
+    // 2. Excel Columns Section (Uses EXACT Excel Column Names)
+    const excelSection = document.createElement("div");
+    excelSection.className = "inspector-section inspector-edit-section";
+    excelSection.innerHTML = `
+      <div class="inspector-edit-header">
+        <h4>📄 Sheet: ${escapeHtml(schema.sheet)} (Excel Columns)</h4>
+      </div>
+      <div class="inspector-form-grid" id="inspector-excel-grid"></div>
     `;
-    card.appendChild(jsonSection);
+    const excelGrid = excelSection.querySelector("#inspector-excel-grid");
+
+    function createFieldEl(excelColName, inputEl, fullWidth = false) {
+      const fieldDiv = document.createElement("div");
+      fieldDiv.className = `inspector-field ${fullWidth ? 'field-full' : ''}`;
+      
+      const labelDiv = document.createElement("div");
+      labelDiv.className = "inspector-field-label";
+      labelDiv.innerHTML = `<span class="excel-col-title">${escapeHtml(excelColName)}</span>`;
+      
+      fieldDiv.appendChild(labelDiv);
+      fieldDiv.appendChild(inputEl);
+      return fieldDiv;
+    }
+
+    schema.fields.forEach((field) => {
+      let inputEl;
+
+      if (field.type === "boolean") {
+        inputEl = document.createElement("select");
+        inputEl.className = "inspector-field-input inspector-field-select";
+        const currentVal = details[field.key];
+        inputEl.innerHTML = `
+          <option value="true" ${currentVal !== false ? 'selected' : ''}>Yes</option>
+          <option value="false" ${currentVal === false ? 'selected' : ''}>No</option>
+        `;
+        inputEl.addEventListener("change", (e) => {
+          details[field.key] = (e.target.value === "true");
+          triggerSaveStatusFlash();
+          updateTreeNodeDOM(node);
+        });
+      } else if (field.type === "currency" || field.type === "number") {
+        inputEl = document.createElement("input");
+        inputEl.type = "number";
+        inputEl.className = "inspector-field-input";
+        if (field.type === "currency") {
+          inputEl.step = "0.01";
+          inputEl.min = "0";
+          const val = (field.key === "price" && node.type === "item") ? details.base_price : details[field.key];
+          inputEl.value = (typeof val === "number") ? val : "";
+          inputEl.placeholder = "0.00";
+        } else {
+          inputEl.min = "0";
+          inputEl.value = (details[field.key] !== null && details[field.key] !== undefined) ? details[field.key] : "";
+          inputEl.placeholder = field.placeholder || "0";
+        }
+
+        inputEl.addEventListener("input", (e) => {
+          const numVal = e.target.value === "" ? 0 : (parseFloat(e.target.value) || 0);
+          if (field.key === "price" && node.type === "item") {
+            details.base_price = numVal;
+          } else {
+            details[field.key] = field.type === "number" && e.target.value === "" ? null : numVal;
+          }
+          triggerSaveStatusFlash();
+          updateTreeNodeDOM(node);
+        });
+      } else {
+        // Text field (e.g. Name, Alt Name, SKU, Printers, Menu Name)
+        inputEl = document.createElement("input");
+        inputEl.type = "text";
+        inputEl.className = "inspector-field-input";
+
+        if (field.key === "name") {
+          inputEl.value = node.name || "";
+          inputEl.addEventListener("input", (e) => {
+            node.name = e.target.value;
+            title.textContent = node.name || "Unnamed";
+            triggerSaveStatusFlash();
+            updateTreeNodeDOM(node);
+          });
+        } else if (field.key === "alt_name") {
+          inputEl.value = node.alt_name || "";
+          inputEl.addEventListener("input", (e) => {
+            node.alt_name = e.target.value || null;
+            const altDisplay = document.getElementById("inspector-alt-name-display");
+            if (altDisplay) {
+              altDisplay.textContent = node.alt_name ? `🇰🇷 Korean: ${node.alt_name}` : "";
+            }
+            triggerSaveStatusFlash();
+            updateTreeNodeDOM(node);
+          });
+        } else if (field.key === "printers") {
+          inputEl.value = Array.isArray(details.printers) ? details.printers.join(", ") : "";
+          inputEl.placeholder = field.placeholder || "e.g. KDS, Kitchen";
+          inputEl.addEventListener("input", (e) => {
+            details.printers = e.target.value.split(",").map(s => s.trim()).filter(Boolean);
+            triggerSaveStatusFlash();
+            updateTreeNodeDOM(node);
+          });
+        } else {
+          inputEl.value = details[field.key] || "";
+          inputEl.addEventListener("input", (e) => {
+            details[field.key] = e.target.value || null;
+            triggerSaveStatusFlash();
+            updateTreeNodeDOM(node);
+          });
+        }
+      }
+
+      excelGrid.appendChild(createFieldEl(field.label, inputEl));
+    });
+
+    card.appendChild(excelSection);
 
     elements.inspectorContent.innerHTML = "";
     elements.inspectorContent.appendChild(card);

@@ -72,4 +72,6 @@ class UniversalTreeViewer(ttk.Frame):
             
             # 3. Grandchild Node: Modifier (If exists)
             if mod_name:
-                self.tree.insert(cat_data["items"][item_name], "end", text=mod_name, values=("", ""))
+                mods = [m.strip() for m in str(mod_name).split(";") if m.strip()] if ";" in str(mod_name) else [str(mod_name)]
+                for m in mods:
+                    self.tree.insert(cat_data["items"][item_name], "end", text=m, values=("", ""))

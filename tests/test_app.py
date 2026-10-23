@@ -50,14 +50,30 @@ def run():
     results.append(check("HTML contains expand depth dropdown", "id=\"expand-depth-select\"" in html_text))
     results.append(check("HTML contains tree container", "id=\"tree-container\"" in html_text))
     results.append(check("HTML contains inspector pane", "id=\"inspector-content\"" in html_text))
+    results.append(check("HTML contains collapse inspector button", "id=\"btn-collapse-inspector\"" in html_text))
+    results.append(check("HTML contains show inspector button", "id=\"btn-show-inspector\"" in html_text))
     results.append(check("HTML contains cash discount toggle", "id=\"toggle-cash-discount\"" in html_text))
     results.append(check("HTML contains cash discount percentage input", "id=\"cash-discount-pct\"" in html_text))
     results.append(check("HTML contains cash discount divisor label", "id=\"cash-discount-divisor-label\"" in html_text))
     results.append(check("HTML contains cash discount stat pill", "id=\"stat-cash-discount-pill\"" in html_text))
     results.append(check("HTML has Original Price text in toggle", "Original Price" in html_text))
 
-    # ── 2. Systems List API ───────────────────────────────────────────
-    print("\n-- Systems List API (GET /api/pos-systems) --")
+    # ── 2. Clean Mode vs Development/Testing Mode Check ────────────────
+    print("\n-- Clean Production Mode Check (LOAD_SAMPLES=False) --")
+    app.config["LOAD_SAMPLES"] = False
+    res_clean_systems = client.get("/api/pos-systems")
+    data_clean = json.loads(res_clean_systems.data.decode("utf-8"))
+    clean_ids = [s["id"] for s in data_clean.get("systems", []) if s.get("is_sample", False)]
+    results.append(check("Clean mode: sample systems NOT loaded on launch without flag", len(clean_ids) == 0, f"found sample ids: {clean_ids}"))
+
+    res_clean_tree = client.get("/api/tree/clover")
+    results.append(check("Clean mode: GET /api/tree/clover returns 404 when samples disabled", res_clean_tree.status_code == 404))
+
+    # Re-enable samples for development/testing suite
+    app.config["LOAD_SAMPLES"] = True
+
+    # ── 2b. Systems List API in Development Mode ────────────────────────
+    print("\n-- Systems List API (GET /api/pos-systems with samples enabled) --")
     res_systems = client.get("/api/pos-systems")
     results.append(check("GET /api/pos-systems returns 200 OK", res_systems.status_code == 200))
     data_systems = json.loads(res_systems.data.decode("utf-8"))

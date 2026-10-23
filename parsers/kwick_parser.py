@@ -268,7 +268,10 @@ class KwickPOSParser(BasePOSParser):
         # Process each sheet into standardized structures
         categories = self._parse_categories(cats_df, cats_cols)
         modifier_groups = self._parse_modifier_groups(mods_df, mods_cols)
-        items = self._parse_items(items_df, items_cols, items_extra)
+        known_mg_names = {
+            g["name"].strip() for g in modifier_groups if g.get("name")
+        }
+        items = self._parse_items(items_df, items_cols, items_extra, known_modifier_groups=known_mg_names)
 
         return {
             "system": "KwickPOS",
@@ -415,12 +418,15 @@ class KwickPOSParser(BasePOSParser):
         df: pd.DataFrame,
         col_map: dict[str, str | None],
         extra_cols: list[str],
+        known_modifier_groups: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Extract items from the Items sheet.
 
-        Each row represents a distinct menu item.
-        The Modifier Groups column contains the name of the modifier group linked to this item.
+        Each row represents a distinct menu item (or continuation row).
+        The Modifier Groups column contains the modifier group(s) linked to this item.
+        Multiple modifier groups are commonly delimited by semicolons (';'), commas (','),
+        or newlines ('\\n').
         """
         id_col = col_map.get("id") or "KwickPOS-ID"
         cat_col = col_map.get("category") or "Category Name"
@@ -433,7 +439,11 @@ class KwickPOSParser(BasePOSParser):
         disc_col = col_map.get("discountable")
         mg_col = col_map.get("modifier_groups")
 
+        known_mg_set = set(known_modifier_groups) if known_modifier_groups else set()
+        known_mg_lower = {g.lower(): g for g in known_mg_set}
+
         items: list[dict[str, Any]] = []
+        item_by_id: dict[str, dict[str, Any]] = {}
 
         for _, row in df.iterrows():
             item_name = self.clean_kwick_text(row.get(name_col))
@@ -441,8 +451,41 @@ class KwickPOSParser(BasePOSParser):
                 continue
 
             item_id = row.get(id_col)
+            item_id_str = self.safe_str(item_id) if pd.notna(item_id) else item_name
+
             mg_raw = self.clean_kwick_text(row.get(mg_col)) if mg_col else ""
-            modifier_groups = [mg_raw] if mg_raw else []
+            modifier_groups: list[str] = []
+
+            if mg_raw:
+                if ";" in mg_raw:
+                    raw_tokens = [t.strip() for t in mg_raw.split(";") if t.strip()]
+                elif mg_raw in known_mg_set or mg_raw.lower() in known_mg_lower:
+                    raw_tokens = [mg_raw]
+                elif "\n" in mg_raw:
+                    raw_tokens = [t.strip() for t in mg_raw.splitlines() if t.strip()]
+                elif "," in mg_raw:
+                    raw_tokens = [t.strip() for t in mg_raw.split(",") if t.strip()]
+                else:
+                    raw_tokens = [mg_raw]
+
+                seen_mg: set[str] = set()
+                for token in raw_tokens:
+                    cleaned_token = self.clean_kwick_text(token)
+                    if not cleaned_token:
+                        continue
+                    # Canonicalize casing if matched to known group
+                    canonical_name = known_mg_lower.get(cleaned_token.lower(), cleaned_token)
+                    if canonical_name not in seen_mg:
+                        seen_mg.add(canonical_name)
+                        modifier_groups.append(canonical_name)
+
+            # If item_id is already seen and has a valid ID, merge modifier groups (handles continuation rows)
+            if pd.notna(item_id) and str(item_id).strip() and item_id_str in item_by_id:
+                existing_item = item_by_id[item_id_str]
+                for mg in modifier_groups:
+                    if mg not in existing_item["modifier_groups"]:
+                        existing_item["modifier_groups"].append(mg)
+                continue
 
             # Capture extra unmapped columns into extra_fields
             extra_fields: dict[str, Any] = {}
@@ -452,7 +495,7 @@ class KwickPOSParser(BasePOSParser):
                     extra_fields[col] = val
 
             item_dict: dict[str, Any] = {
-                "id": self.safe_str(item_id) if pd.notna(item_id) else item_name,
+                "id": item_id_str,
                 "category": self.clean_kwick_text(row.get(cat_col)) or "Uncategorized",
                 "name": item_name,
                 "alt_name": self.clean_kwick_text(row.get(alt_col)) if alt_col else None,
@@ -469,6 +512,8 @@ class KwickPOSParser(BasePOSParser):
                 item_dict["extra_fields"] = extra_fields
 
             items.append(item_dict)
+            if pd.notna(item_id) and str(item_id).strip():
+                item_by_id[item_id_str] = item_dict
 
         return items
 

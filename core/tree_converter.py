@@ -151,6 +151,8 @@ def convert_to_tree(
         if gid is not None and str(gid).strip():
             mg_by_id[str(gid).strip()] = g
 
+    mg_by_name_lower: dict[str, dict] = {k.lower(): v for k, v in mg_by_name.items()}
+
     def build_mod_group_subtree(group_data: dict) -> dict:
         """
         Construct a modifier_group node containing all its child modifier choices.
@@ -282,7 +284,11 @@ def convert_to_tree(
         # Relational nesting: find and attach modifier groups for this item
         for mg_ref in item.get("modifier_groups", []):
             mg_ref_str = str(mg_ref).strip()
-            group_data = mg_by_name.get(mg_ref_str) or mg_by_id.get(mg_ref_str)
+            group_data = (
+                mg_by_name.get(mg_ref_str)
+                or mg_by_id.get(mg_ref_str)
+                or mg_by_name_lower.get(mg_ref_str.lower())
+            )
             if group_data:
                 mg_subtree = build_mod_group_subtree(group_data)
                 item_node["children"].append(mg_subtree)

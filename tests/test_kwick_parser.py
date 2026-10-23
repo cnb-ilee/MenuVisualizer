@@ -15,6 +15,7 @@ What this tests:
   - Every modifier group referenced by an item exists in the modifier_groups list
   - Modifier prices are returned as floats
   - clean_kwick_text() utility handles all encoding depths
+  - Multiple modifier groups for a single item (delimited by semicolon, comma, or continuation rows)
 """
 
 import sys
@@ -23,6 +24,8 @@ import warnings
 import html
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
 from parsers.kwick_parser import KwickPOSParser
@@ -253,6 +256,132 @@ def run():
         results.append(check(
             f"Has a modifier group  (got {set_item.get('modifier_groups')})",
             len(set_item.get("modifier_groups", [])) > 0
+        ))
+
+    # ── Multiple Modifier Groups for Single Item ─────────────────────────────
+
+    print("\n-- Multiple Modifier Groups for Single Item --")
+    import pandas as pd
+    from core.tree_converter import convert_to_tree
+
+    # Synthetic DataFrame test for semicolon-separated modifier groups
+    synth_df = pd.DataFrame([{
+        "KwickPOS-ID": "1001",
+        "Category Name": "Meals",
+        "Item Name": "Family Combo",
+        "Item Alt Name": "패밀리 콤보",
+        "Price": 29.99,
+        "Modifier Groups": "Chicken Choice; Sauce Option; Side Choice; Drink Choice"
+    }])
+    parsed_items = parser._parse_items(
+        synth_df,
+        {"id": "KwickPOS-ID", "category": "Category Name", "name": "Item Name", "alt_name": "Item Alt Name", "price": "Price", "modifier_groups": "Modifier Groups"},
+        [],
+        known_modifier_groups={"Chicken Choice", "Sauce Option", "Side Choice", "Drink Choice"}
+    )
+    results.append(check(
+        "Parses 4 semicolon-delimited modifier groups for single item",
+        len(parsed_items) == 1 and parsed_items[0]["modifier_groups"] == [
+            "Chicken Choice", "Sauce Option", "Side Choice", "Drink Choice"
+        ],
+        detail=f"got {parsed_items[0]['modifier_groups'] if parsed_items else 'None'}"
+    ))
+
+    # Test HTML entity with semicolon does not falsely split
+    synth_html_df = pd.DataFrame([{
+        "KwickPOS-ID": "1002",
+        "Category Name": "Combos",
+        "Item Name": "Mix Combo",
+        "Price": 15.00,
+        "Modifier Groups": "Mix &amp;amp; Match Set; Drink &amp; Sides"
+    }])
+    parsed_html_items = parser._parse_items(
+        synth_html_df,
+        {"id": "KwickPOS-ID", "category": "Category Name", "name": "Item Name", "price": "Price", "modifier_groups": "Modifier Groups"},
+        []
+    )
+    results.append(check(
+        "HTML entities with internal semicolons decode cleanly before splitting",
+        len(parsed_html_items) == 1 and parsed_html_items[0]["modifier_groups"] == [
+            "Mix & Match Set", "Drink & Sides"
+        ],
+        detail=f"got {parsed_html_items[0]['modifier_groups'] if parsed_html_items else 'None'}"
+    ))
+
+    # Test comma-delimited fallback
+    synth_comma_df = pd.DataFrame([{
+        "KwickPOS-ID": "1003",
+        "Category Name": "Sides",
+        "Item Name": "Burger",
+        "Price": 9.99,
+        "Modifier Groups": "Cheese Option, Bun Option"
+    }])
+    parsed_comma_items = parser._parse_items(
+        synth_comma_df,
+        {"id": "KwickPOS-ID", "category": "Category Name", "name": "Item Name", "price": "Price", "modifier_groups": "Modifier Groups"},
+        []
+    )
+    results.append(check(
+        "Parses comma-delimited modifier groups when semicolon absent",
+        len(parsed_comma_items) == 1 and parsed_comma_items[0]["modifier_groups"] == [
+            "Cheese Option", "Bun Option"
+        ],
+        detail=f"got {parsed_comma_items[0]['modifier_groups'] if parsed_comma_items else 'None'}"
+    ))
+
+    # Test continuation rows merging modifier groups for same item ID
+    synth_multi_row = pd.DataFrame([
+        {
+            "KwickPOS-ID": "1004",
+            "Category Name": "Entrees",
+            "Item Name": "Steak",
+            "Price": 25.00,
+            "Modifier Groups": "Meat Temp"
+        },
+        {
+            "KwickPOS-ID": "1004",
+            "Category Name": "Entrees",
+            "Item Name": "Steak",
+            "Price": 25.00,
+            "Modifier Groups": "Side Choice"
+        }
+    ])
+    parsed_multi_row = parser._parse_items(
+        synth_multi_row,
+        {"id": "KwickPOS-ID", "category": "Category Name", "name": "Item Name", "price": "Price", "modifier_groups": "Modifier Groups"},
+        []
+    )
+    results.append(check(
+        "Merges modifier groups across multiple continuation rows for same item ID",
+        len(parsed_multi_row) == 1 and parsed_multi_row[0]["modifier_groups"] == [
+            "Meat Temp", "Side Choice"
+        ],
+        detail=f"got items={len(parsed_multi_row)}, mgs={parsed_multi_row[0]['modifier_groups'] if parsed_multi_row else 'None'}"
+    ))
+
+    # Real-world import check if test file kwickpos_3.xlsx is present in imports
+    real_import_file = os.path.join(os.path.dirname(__file__), "..", "imports", "20261022_171249_kwickpos_3.xlsx")
+    if os.path.exists(real_import_file):
+        real_result = parser.parse(real_import_file)
+        fam_meal = next((i for i in real_result["items"] if i.get("name") == "FAMILY MEAL FOR 2"), None)
+        results.append(check(
+            "Real KwickPOS import: 'FAMILY MEAL FOR 2' has 4 modifier groups",
+            fam_meal is not None and len(fam_meal.get("modifier_groups", [])) == 4,
+            detail=f"got {fam_meal.get('modifier_groups') if fam_meal else 'Item not found'}"
+        ))
+
+        # Check conversion to tree
+        real_tree = convert_to_tree(real_result, auto_export=False)
+        fam_tree_node = None
+        for cat in real_tree.get("children", []):
+            for itm in cat.get("children", []):
+                if itm.get("name") == "FAMILY MEAL FOR 2":
+                    fam_tree_node = itm
+                    break
+        results.append(check(
+            "Real KwickPOS tree: 'FAMILY MEAL FOR 2' has 4 modifier group child nodes",
+            fam_tree_node is not None and len(fam_tree_node.get("children", [])) == 4,
+            detail=f"got {len(fam_tree_node.get('children', [])) if fam_tree_node else 'None'}"
         ))
 
     # ── Summary ──────────────────────────────────────────────────────────────

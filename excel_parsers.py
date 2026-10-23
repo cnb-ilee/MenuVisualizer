@@ -46,28 +46,41 @@ def parse_clover_export(file_path):
 
 def parse_kwick_pos_export(file_path):
     """
-    Placeholder for your upcoming Kwick POS mapping.
+    Parses a Kwick POS export file into a universal tree-ready format.
+    Standardized Output: [{'category': ..., 'item': ..., 'price': ..., 'sku': ..., 'modifier': ...}]
+    Handles single or multiple modifiers/modifier groups per item.
     """
     try:
-        df = pd.read_excel(file_path)
-        cols = df.columns.tolist()
-        
-        # TODO: Once you see the Kwick POS excel headers, map them here:
-        # Example: Kwick might use 'Dept', 'Product Name', 'Cost' instead of Clover's terms.
-        cat_field = 'Department' if 'Department' in cols else cols[0] 
-        item_field = 'Product Name' if 'Product Name' in cols else cols[1]
-        
+        from parsers.kwick_parser import KwickPOSParser
+        parser = KwickPOSParser()
+        parsed = parser.parse(file_path)
         standardized_data = []
-        for _, row in df.iterrows():
-            record = {
-                "category": str(row[cat_field]) if pd.notna(row[cat_field]) else "Uncategorized",
-                "item": str(row[item_field]) if pd.notna(row[item_field]) else "Unnamed Item",
-                "price": "", # Map Kwick price col
-                "sku": "",   # Map Kwick SKU col
-                "modifier": None
-            }
-            standardized_data.append(record)
-            
+
+        for item in parsed.get("items", []):
+            mgs = item.get("modifier_groups", [])
+            cat = item.get("category", "Uncategorized")
+            name = item.get("name", "Unnamed Item")
+            price = str(item.get("base_price", "")) if item.get("base_price") is not None else ""
+            sku = str(item.get("sku", ""))
+
+            if mgs:
+                for mg in mgs:
+                    standardized_data.append({
+                        "category": cat,
+                        "item": name,
+                        "price": price,
+                        "sku": sku,
+                        "modifier": mg,
+                    })
+            else:
+                standardized_data.append({
+                    "category": cat,
+                    "item": name,
+                    "price": price,
+                    "sku": sku,
+                    "modifier": None,
+                })
+
         return standardized_data
     except Exception as e:
         raise ValueError(f"Kwick POS parsing failed: {str(e)}")

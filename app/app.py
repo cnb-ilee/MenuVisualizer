@@ -49,8 +49,8 @@ BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 EXPORTS_DIR = os.path.join(BASE_DIR, "exports")
 IMPORTS_DIR = os.path.join(BASE_DIR, "imports")
 
-# Registered POS parsers and their typical source Excel filenames
-SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {
+# Registered sample POS files (loaded only for testing & development)
+SAMPLE_SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {
     "clover": {
         "name": "Clover POS",
         "parser_class": CloverParser,
@@ -59,6 +59,7 @@ SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {
         "vendor": "clover",
         "display_name": "Clover POS",
         "is_uploaded": False,
+        "is_sample": True,
         "original_filename": "Clover_POS_Export.xlsx",
     },
     "kwickpos": {
@@ -69,9 +70,66 @@ SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {
         "vendor": "kwickpos",
         "display_name": "KwickPOS",
         "is_uploaded": False,
+        "is_sample": True,
         "original_filename": "Kwick_POS_Export.xlsx",
     },
 }
+
+# Dynamic registry for user-uploaded POS systems
+SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {}
+
+
+def should_load_samples() -> bool:
+    """
+    Determine whether to load test/sample POS systems (Clover, KwickPOS).
+    Only enabled during development and testing phases, or when explicitly requested via:
+      - CLI flags: --samples, --dev, --test, --demo
+      - Environment variable: LOAD_SAMPLES=1 or MENU_VISUALIZER_DEV=1
+      - Flask config: app.config['LOAD_SAMPLES'] = True
+      - Flask testing mode: app.config['TESTING'] = True
+    """
+    if "LOAD_SAMPLES" in app.config:
+        return bool(app.config["LOAD_SAMPLES"])
+
+    if app.config.get("TESTING"):
+        return True
+
+    env_val = os.environ.get("LOAD_SAMPLES", "").lower()
+    if env_val in ("1", "true", "yes", "on"):
+        return True
+    if env_val in ("0", "false", "no", "off"):
+        return False
+
+    if os.environ.get("MENU_VISUALIZER_DEV", "").lower() in ("1", "true", "yes", "on"):
+        return True
+
+    if os.environ.get("FLASK_ENV") == "development":
+        return True
+
+    for arg in sys.argv:
+        if arg.lower() in ("--samples", "--dev", "--test", "--demo", "-d", "-s"):
+            return True
+
+    # Test runner detection
+    if any(m in sys.modules for m in ("unittest", "pytest")):
+        return True
+    if len(sys.argv) > 0 and "test" in os.path.basename(sys.argv[0]).lower():
+        return True
+
+    return False
+
+
+def get_active_registry() -> dict[str, dict[str, Any]]:
+    """
+    Returns the effective POS registry:
+    - User-uploaded systems are always included.
+    - Sample test systems (Clover, KwickPOS) are included only in development/testing mode.
+    """
+    registry: dict[str, dict[str, Any]] = {}
+    if should_load_samples():
+        registry.update(SAMPLE_SYSTEM_REGISTRY)
+    registry.update(SYSTEM_REGISTRY)
+    return registry
 
 
 def _find_excel_file(filename: str) -> str | None:
@@ -100,7 +158,7 @@ def get_pos_systems():
     """
     systems_data = []
 
-    for sys_id, info in SYSTEM_REGISTRY.items():
+    for sys_id, info in get_active_registry().items():
         tree_path = os.path.join(EXPORTS_DIR, info["tree_filename"])
         excel_path = _find_excel_file(info["default_filename"])
         has_tree = os.path.exists(tree_path)
@@ -122,6 +180,7 @@ def get_pos_systems():
             "has_tree": has_tree,
             "has_excel": excel_path is not None,
             "is_uploaded": info.get("is_uploaded", False),
+            "is_sample": info.get("is_sample", False),
             "original_filename": info.get("original_filename", info["default_filename"]),
             "stats": stats,
         })
@@ -137,10 +196,11 @@ def get_tree(system_id: str):
     it automatically triggers the converter to generate it.
     """
     sys_key = system_id.lower().strip()
-    if sys_key not in SYSTEM_REGISTRY:
+    registry = get_active_registry()
+    if sys_key not in registry:
         return jsonify({"error": f"Unknown POS system '{system_id}'"}), 404
 
-    sys_info = SYSTEM_REGISTRY[sys_key]
+    sys_info = registry[sys_key]
     tree_path = os.path.join(EXPORTS_DIR, sys_info["tree_filename"])
 
     # Auto-generate if JSON is missing but Excel is available
@@ -172,10 +232,11 @@ def refresh_tree(system_id: str):
     Re-parse the Excel workbook and re-generate the JSON tree on demand.
     """
     sys_key = system_id.lower().strip()
-    if sys_key not in SYSTEM_REGISTRY:
+    registry = get_active_registry()
+    if sys_key not in registry:
         return jsonify({"error": f"Unknown POS system '{system_id}'"}), 404
 
-    sys_info = SYSTEM_REGISTRY[sys_key]
+    sys_info = registry[sys_key]
     excel_path = _find_excel_file(sys_info["default_filename"])
 
     if not excel_path:
@@ -318,11 +379,12 @@ def export_excel():
     # 1. Resolve tree data
     tree_data = req_data.get("tree")
     if not tree_data:
+        registry = get_active_registry()
         sys_key = system_id
-        if sys_key not in SYSTEM_REGISTRY:
-            sys_key = next((k for k in SYSTEM_REGISTRY if k in sys_key), "clover")
+        if sys_key not in registry:
+            sys_key = next((k for k in registry if k in sys_key), "clover" if "clover" in registry else (next(iter(registry)) if registry else "clover"))
 
-        sys_info = SYSTEM_REGISTRY[sys_key]
+        sys_info = registry.get(sys_key) or SAMPLE_SYSTEM_REGISTRY.get("clover")
         tree_path = os.path.join(EXPORTS_DIR, sys_info["tree_filename"])
         if not os.path.exists(tree_path):
             excel_path = _find_excel_file(sys_info["default_filename"])
@@ -383,11 +445,36 @@ def export_excel():
 
 
 if __name__ == "__main__":
+    import argparse
+    cli_parser = argparse.ArgumentParser(description="POS Menu Visualizer Web App")
+    cli_parser.add_argument(
+        "--samples",
+        "--dev",
+        "--test",
+        "--demo",
+        action="store_true",
+        dest="load_samples",
+        help="Preload test/sample POS systems (Clover, KwickPOS) for development and testing",
+    )
+    cli_parser.add_argument("--port", type=int, default=5000, help="Server port (default 5000)")
+    cli_args, _ = cli_parser.parse_known_args()
+
+    if cli_args.load_samples:
+        app.config["LOAD_SAMPLES"] = True
+        os.environ["LOAD_SAMPLES"] = "1"
+    else:
+        app.config["LOAD_SAMPLES"] = False
+        os.environ["LOAD_SAMPLES"] = "0"
+
     # Ensure export directory exists
     os.makedirs(EXPORTS_DIR, exist_ok=True)
     os.makedirs(IMPORTS_DIR, exist_ok=True)
     print("=" * 60)
     print("POS MENU VISUALIZER & AUDIT TOOL")
-    print("Running locally at: http://127.0.0.1:5000")
+    if should_load_samples():
+        print("Mode: Development / Testing (Sample files preloaded)")
+    else:
+        print("Mode: Production (Clean state — ready for menu file import)")
+    print(f"Running locally at: http://127.0.0.1:{cli_args.port}")
     print("=" * 60)
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    app.run(host="127.0.0.1", port=cli_args.port, debug=False)
