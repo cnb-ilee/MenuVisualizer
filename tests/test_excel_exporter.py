@@ -28,7 +28,9 @@ from core.excel_exporter import (
     export_to_clover_excel,
     export_to_kwickpos_excel,
     export_tree_to_excel,
+    export_price_sheet_excel,
 )
+import openpyxl
 from parsers.clover_parser import CloverParser
 from parsers.kwick_parser import KwickPOSParser
 from core.tree_converter import convert_to_tree
@@ -170,6 +172,79 @@ def run() -> bool:
         disp_kwick = os.path.join(tmp_dir, "dispatch_kwickpos.xlsx")
         export_tree_to_excel(kwick_tree, disp_kwick, vendor="kwickpos")
         all_passed &= _test("Dispatched kwickpos export successful", os.path.exists(disp_kwick))
+
+        # ------------------------------------------------------------------
+        # Test Section 4: Dual Pricing / Cash Discount Price Sheet Export
+        # ------------------------------------------------------------------
+        print("\n-- 4. Dual Pricing Price Sheet Export --")
+        price_sheet_path = os.path.join(tmp_dir, "price_sheet_test.xlsx")
+        export_price_sheet_excel(clover_tree, price_sheet_path, cash_discount_pct=4.0, mode="multiply")
+        all_passed &= _test("Price sheet .xlsx created on disk", os.path.exists(price_sheet_path))
+
+        wb = openpyxl.load_workbook(price_sheet_path)
+        all_passed &= _test("Workbook contains 'Price Sheet' worksheet", "Price Sheet" in wb.sheetnames)
+        ws = wb["Price Sheet"]
+
+        expected_headers = [
+            "Category",
+            "Item",
+            "Modifier Group",
+            "Choice",
+            "Original Price",
+            "Card Discount Price",
+        ]
+        actual_headers = [ws.cell(row=1, column=i).value for i in range(1, 7)]
+        all_passed &= _test(f"Header columns match expected 6 columns", actual_headers == expected_headers)
+        all_passed &= _test(f"Row count > 10 (got {ws.max_row})", ws.max_row > 10)
+
+        # Verify prices & higher card price rule across rows
+        prices_valid = True
+        card_higher_or_equal = True
+        has_item_row = False
+        has_mod_row = False
+        no_zero_zero_rows = True
+
+        for r_idx in range(2, ws.max_row + 1):
+            cat_val = ws.cell(row=r_idx, column=1).value
+            item_val = ws.cell(row=r_idx, column=2).value
+            group_val = ws.cell(row=r_idx, column=3).value
+            choice_val = ws.cell(row=r_idx, column=4).value
+            orig_p = ws.cell(row=r_idx, column=5).value
+            card_p = ws.cell(row=r_idx, column=6).value
+
+            if not group_val and not choice_val:
+                has_item_row = True
+            if group_val and choice_val:
+                has_mod_row = True
+
+            if orig_p == 0 and card_p == 0:
+                no_zero_zero_rows = False
+
+            if orig_p is not None and card_p is not None:
+                if isinstance(orig_p, (int, float)) and isinstance(card_p, (int, float)):
+                    if card_p < orig_p:
+                        card_higher_or_equal = False
+                else:
+                    prices_valid = False
+
+        all_passed &= _test("Items and modifiers both represented", has_item_row and has_mod_row)
+        all_passed &= _test("Prices are valid numeric floats", prices_valid)
+        all_passed &= _test("Card Discount Price is always >= Original Price", card_higher_or_equal)
+        all_passed &= _test("Rows with both prices $0.00 are excluded", no_zero_zero_rows)
+
+        # Test divide mode via generic dispatcher
+        disp_sheet_path = os.path.join(tmp_dir, "dispatch_price_sheet.xlsx")
+        export_tree_to_excel(
+            kwick_tree,
+            disp_sheet_path,
+            export_type="price_sheet",
+            cash_discount_pct=4.0,
+            mode="divide",
+        )
+        all_passed &= _test("Generic dispatcher exports price sheet (divide mode)", os.path.exists(disp_sheet_path))
+        wb_div = openpyxl.load_workbook(disp_sheet_path)
+        ws_div = wb_div["Price Sheet"]
+        all_passed &= _test("Divide mode price sheet has matching headers", [ws_div.cell(row=1, column=i).value for i in range(1, 7)] == expected_headers)
 
     print("\n" + "=" * 60)
     print(f"  EXCEL EXPORTER SUITE: {'ALL PASSED' if all_passed else 'FAILED'}")

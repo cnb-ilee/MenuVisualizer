@@ -57,6 +57,11 @@ def run():
     results.append(check("HTML contains cash discount divisor label", "id=\"cash-discount-divisor-label\"" in html_text))
     results.append(check("HTML contains cash discount stat pill", "id=\"stat-cash-discount-pill\"" in html_text))
     results.append(check("HTML has Original Price text in toggle", "Original Price" in html_text))
+    results.append(check("HTML contains export purpose import radio", "id=\"purpose-radio-import\"" in html_text))
+    results.append(check("HTML contains export purpose price sheet radio", "id=\"purpose-radio-prices\"" in html_text))
+    results.append(check("HTML contains price sheet config container", "id=\"group-price-sheet-options\"" in html_text))
+    results.append(check("HTML contains export discount percentage input", "id=\"export-discount-pct\"" in html_text))
+    results.append(check("HTML contains export discount direction dropdown", "id=\"export-discount-mode\"" in html_text))
 
     # ── 2. Clean Mode vs Development/Testing Mode Check ────────────────
     print("\n-- Clean Production Mode Check (LOAD_SAMPLES=False) --")
@@ -185,6 +190,37 @@ def run():
     results.append(check("POST /api/export/excel for KwickPOS returns 200 OK", res_exp_kwick.status_code == 200))
     results.append(check("KwickPOS export sets attachment with .xlsx", "my_kwick_export.xlsx" in res_exp_kwick.headers.get("Content-Disposition", "")))
     results.append(check("KwickPOS export binary length > 1000 bytes", len(res_exp_kwick.data) > 1000))
+
+    # POST Dual Pricing Price Sheet Export
+    res_exp_prices = client.post(
+        "/api/export/excel",
+        json={
+            "system_id": "clover",
+            "export_type": "price_sheet",
+            "cash_discount_pct": 4.0,
+            "cash_discount_mode": "multiply",
+            "filename": "my_dual_price_sheet.xlsx",
+        },
+    )
+    results.append(check("POST /api/export/excel for Dual Pricing Price Sheet returns 200 OK", res_exp_prices.status_code == 200))
+    results.append(check("Price Sheet export sets attachment", "attachment" in res_exp_prices.headers.get("Content-Disposition", "")))
+    results.append(check("Price Sheet export filename ends with .xlsx", "my_dual_price_sheet.xlsx" in res_exp_prices.headers.get("Content-Disposition", "")))
+    results.append(check("Price Sheet export binary length > 1000 bytes", len(res_exp_prices.data) > 1000))
+
+    import openpyxl
+    wb_api = openpyxl.load_workbook(io.BytesIO(res_exp_prices.data))
+    results.append(check("Exported workbook contains 'Price Sheet'", "Price Sheet" in wb_api.sheetnames))
+    ws_api = wb_api["Price Sheet"]
+    expected_cols = [
+        "Category",
+        "Item",
+        "Modifier Group",
+        "Choice",
+        "Original Price",
+        "Card Discount Price",
+    ]
+    actual_cols = [ws_api.cell(row=1, column=i).value for i in range(1, 7)]
+    results.append(check("Price Sheet headers match required 6 columns", actual_cols == expected_cols))
 
     # ── Summary ──────────────────────────────────────────────────────
     passed = sum(results)

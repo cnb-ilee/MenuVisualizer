@@ -393,9 +393,51 @@
 
       <div class="modal-body">
 
-        <!-- Target POS Format -->
+        <!-- Export Purpose Selection -->
 
         <div class="form-group">
+
+          <label class="form-label">Export Option:</label>
+
+          <div class="format-options" id="export-purpose-options">
+
+            <label class="format-card active" id="purpose-card-import">
+
+              <input type="radio" name="export-purpose" value="pos_import" id="purpose-radio-import" checked>
+
+              <div class="format-card-content">
+
+                <div class="format-name">📦 POS Import Format</div>
+
+                <div class="format-desc">Full multi-sheet menu export for importing into POS</div>
+
+              </div>
+
+            </label>
+
+            <label class="format-card" id="purpose-card-prices">
+
+              <input type="radio" name="export-purpose" value="price_sheet" id="purpose-radio-prices">
+
+              <div class="format-card-content">
+
+                <div class="format-name">🏷️ Cash Discount & Original Prices</div>
+
+                <div class="format-desc">Prices only: Category, Item, Group, Choice & dual prices</div>
+
+              </div>
+
+            </label>
+
+          </div>
+
+        </div>
+
+
+
+        <!-- Target POS Format (Shown for POS Import) -->
+
+        <div class="form-group" id="group-target-pos">
 
           <label class="form-label">Target POS Format:</label>
 
@@ -428,6 +470,52 @@
               </div>
 
             </label>
+
+          </div>
+
+        </div>
+
+
+
+        <!-- Price Sheet Settings (Shown for Cash Discount & Original Prices) -->
+
+        <div class="form-group" id="group-price-sheet-options" style="display: none;">
+
+          <label class="form-label">Dual Pricing Configuration:</label>
+
+          <div class="price-sheet-config-box">
+
+            <div class="price-sheet-config-row">
+
+              <div class="config-field">
+
+                <label for="export-discount-pct" class="config-label">Cash Discount / Markup (%):</label>
+
+                <input type="number" id="export-discount-pct" class="form-input config-input-sm" value="4.0" min="0" max="100" step="0.1">
+
+              </div>
+
+              <div class="config-field">
+
+                <label for="export-discount-mode" class="config-label">Pricing Direction:</label>
+
+                <select id="export-discount-mode" class="dropdown dropdown-sm form-select">
+
+                  <option value="multiply">Original Price → Card (+%)</option>
+
+                  <option value="divide">Card Price → Original Price (÷%)</option>
+
+                </select>
+
+              </div>
+
+            </div>
+
+            <div class="price-sheet-hint">
+
+              <span>💡 All unnecessary columns and $0.00 entries are excluded — only <strong>Category</strong>, <strong>Item</strong>, <strong>Modifier Group</strong>, <strong>Choice</strong>, <strong>Original Price</strong>, and <strong>Card Discount Price</strong> are exported.</span>
+
+            </div>
 
           </div>
 

@@ -83,6 +83,14 @@
     formatRadioKwickpos: document.getElementById("format-radio-kwickpos"),
     formatCardClover: document.getElementById("format-card-clover"),
     formatCardKwickpos: document.getElementById("format-card-kwickpos"),
+    purposeRadioImport: document.getElementById("purpose-radio-import"),
+    purposeRadioPrices: document.getElementById("purpose-radio-prices"),
+    purposeCardImport: document.getElementById("purpose-card-import"),
+    purposeCardPrices: document.getElementById("purpose-card-prices"),
+    groupTargetPos: document.getElementById("group-target-pos"),
+    groupPriceSheetOptions: document.getElementById("group-price-sheet-options"),
+    exportDiscountPct: document.getElementById("export-discount-pct"),
+    exportDiscountMode: document.getElementById("export-discount-mode"),
   };
 
   // ------------------------------------------------------------------
@@ -233,6 +241,26 @@
     if (elements.formatCardKwickpos) {
       elements.formatCardKwickpos.addEventListener("click", () => {
         setExportFormat("kwickpos");
+      });
+    }
+
+    // Export Purpose selection cards & radios
+    const purposeRadios = document.querySelectorAll('input[name="export-purpose"]');
+    purposeRadios.forEach((radio) => {
+      radio.addEventListener("change", (e) => {
+        setExportPurpose(e.target.value);
+      });
+    });
+
+    if (elements.purposeCardImport) {
+      elements.purposeCardImport.addEventListener("click", () => {
+        setExportPurpose("pos_import");
+      });
+    }
+
+    if (elements.purposeCardPrices) {
+      elements.purposeCardPrices.addEventListener("click", () => {
+        setExportPurpose("price_sheet");
       });
     }
 
@@ -433,10 +461,50 @@
   // 1.5. Excel Export Modal & Download Logic
   // ------------------------------------------------------------------
 
-  function getDefaultExportFilename(format) {
+  function getDefaultExportFilename(formatOrPurpose) {
     const today = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    const vendorLabel = (format === "kwickpos") ? "KwickPOS" : "Clover";
+    if (formatOrPurpose === "price_sheet") {
+      return `Menu_Dual_Pricing_Price_Sheet_${today}.xlsx`;
+    }
+    const vendorLabel = (formatOrPurpose === "kwickpos") ? "KwickPOS" : "Clover";
     return `${vendorLabel}_Menu_Export_${today}.xlsx`;
+  }
+
+  function setExportPurpose(purpose) {
+    const isPriceSheet = (purpose === "price_sheet");
+    if (elements.purposeCardImport && elements.purposeCardPrices) {
+      elements.purposeCardImport.classList.toggle("active", !isPriceSheet);
+      elements.purposeCardPrices.classList.toggle("active", isPriceSheet);
+    }
+    if (elements.purposeRadioImport && elements.purposeRadioPrices) {
+      elements.purposeRadioImport.checked = !isPriceSheet;
+      elements.purposeRadioPrices.checked = isPriceSheet;
+    }
+
+    if (elements.groupTargetPos) {
+      elements.groupTargetPos.style.display = isPriceSheet ? "none" : "block";
+    }
+    if (elements.groupPriceSheetOptions) {
+      elements.groupPriceSheetOptions.style.display = isPriceSheet ? "block" : "none";
+    }
+
+    // Auto-update filename to match new purpose if user hasn't typed a custom name
+    if (elements.exportFilenameInput) {
+      const currentVal = elements.exportFilenameInput.value.trim();
+      const prevDefault = elements.exportFilenameInput.dataset.lastDefault;
+      if (!currentVal || currentVal === prevDefault) {
+        let newDefault = "";
+        if (isPriceSheet) {
+          newDefault = getDefaultExportFilename("price_sheet");
+        } else {
+          const selectedFormatRadio = document.querySelector('input[name="export-format"]:checked');
+          const currentFmt = selectedFormatRadio ? selectedFormatRadio.value : "clover";
+          newDefault = getDefaultExportFilename(currentFmt);
+        }
+        elements.exportFilenameInput.value = newDefault;
+        elements.exportFilenameInput.dataset.lastDefault = newDefault;
+      }
+    }
   }
 
   function setExportFormat(format) {
@@ -451,7 +519,8 @@
     }
 
     // Auto-update filename if it was unchanged from the previous default
-    if (elements.exportFilenameInput) {
+    const isPriceSheet = (document.querySelector('input[name="export-purpose"]:checked')?.value === "price_sheet");
+    if (!isPriceSheet && elements.exportFilenameInput) {
       const currentVal = elements.exportFilenameInput.value.trim();
       const prevDefault = elements.exportFilenameInput.dataset.lastDefault;
       if (!currentVal || currentVal === prevDefault) {
@@ -470,13 +539,17 @@
     const isKwick = currentSys.includes("kwick");
     const initialFormat = isKwick ? "kwickpos" : "clover";
 
-    const defaultFilename = getDefaultExportFilename(initialFormat);
-    if (elements.exportFilenameInput) {
-      elements.exportFilenameInput.value = defaultFilename;
-      elements.exportFilenameInput.dataset.lastDefault = defaultFilename;
+    // Sync dual pricing values with current state
+    if (elements.exportDiscountPct) {
+      elements.exportDiscountPct.value = state.cashDiscount.percentage;
+    }
+    if (elements.exportDiscountMode) {
+      elements.exportDiscountMode.value = state.cashDiscount.mode;
     }
 
     setExportFormat(initialFormat);
+    setExportPurpose("pos_import");
+
     elements.exportModal.style.display = "flex";
 
     // Focus and select the filename base (before .xlsx)
@@ -500,12 +573,15 @@
   }
 
   async function doExportExcel() {
-    const selectedRadio = document.querySelector('input[name="export-format"]:checked');
-    const selectedFormat = selectedRadio ? selectedRadio.value : "clover";
+    const selectedPurposeRadio = document.querySelector('input[name="export-purpose"]:checked');
+    const isPriceSheet = (selectedPurposeRadio && selectedPurposeRadio.value === "price_sheet");
+
+    const selectedFormatRadio = document.querySelector('input[name="export-format"]:checked');
+    const selectedFormat = selectedFormatRadio ? selectedFormatRadio.value : "clover";
 
     let filename = elements.exportFilenameInput ? elements.exportFilenameInput.value.trim() : "";
     if (!filename) {
-      filename = getDefaultExportFilename(selectedFormat);
+      filename = isPriceSheet ? getDefaultExportFilename("price_sheet") : getDefaultExportFilename(selectedFormat);
     }
 
     // Enforce .xlsx extension
@@ -516,21 +592,36 @@
     const btn = elements.btnDoExport;
     const originalText = btn ? btn.innerHTML : "📥 Download Excel File";
 
+    let discountPct = 4.0;
+    if (elements.exportDiscountPct) {
+      const parsed = parseFloat(elements.exportDiscountPct.value);
+      if (!isNaN(parsed) && parsed >= 0) discountPct = parsed;
+    }
+
+    const discountMode = elements.exportDiscountMode ? elements.exportDiscountMode.value : "multiply";
+
     try {
       if (btn) {
         btn.disabled = true;
-        btn.innerHTML = `<span>⏳ Exporting ${selectedFormat === "kwickpos" ? "KwickPOS" : "Clover"} Excel...</span>`;
+        btn.innerHTML = isPriceSheet
+          ? `<span>⏳ Exporting Dual Price Sheet...</span>`
+          : `<span>⏳ Exporting ${selectedFormat === "kwickpos" ? "KwickPOS" : "Clover"} Excel...</span>`;
       }
+
+      const payload = {
+        system_id: state.currentSystem,
+        filename: filename,
+        tree: state.treeData,
+        export_type: isPriceSheet ? "price_sheet" : "pos_import",
+        format: isPriceSheet ? "price_sheet" : selectedFormat,
+        cash_discount_pct: discountPct,
+        cash_discount_mode: discountMode,
+      };
 
       const response = await fetch("/api/export/excel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          system_id: state.currentSystem,
-          format: selectedFormat,
-          filename: filename,
-          tree: state.treeData,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
@@ -540,6 +631,38 @@
 
       // Download binary Excel blob directly in browser
       const blob = await response.blob();
+
+      // If browser supports File System Access API, prompt user with native "Save As" dialog
+      if (typeof window.showSaveFilePicker === "function") {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: filename,
+            types: [
+              {
+                description: "Excel Spreadsheet (*.xlsx)",
+                accept: {
+                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+                },
+              },
+            ],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+
+          showToast(`Saved "${handle.name || filename}" successfully!`, "success");
+          closeExportModal();
+          return;
+        } catch (pickerErr) {
+          if (pickerErr.name === "AbortError") {
+            // User cancelled the Save dialog
+            return;
+          }
+          // If permission denied or restricted context, fall through to anchor download
+        }
+      }
+
+      // Fallback: standard browser download
       const downloadUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = downloadUrl;

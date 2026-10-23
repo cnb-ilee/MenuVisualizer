@@ -32,6 +32,8 @@ import os
 import shutil
 from typing import Any
 import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 import pandas as pd
 
 
@@ -719,14 +721,272 @@ def export_to_kwickpos_excel(
     return output_path
 
 
+def export_price_sheet_excel(
+    tree_or_dict: dict[str, Any],
+    output_path: str,
+    cash_discount_pct: float = 4.0,
+    mode: str = "multiply",
+) -> str:
+    """
+    Export a simplified, clean Price Sheet focusing strictly on Dual Pricing
+    (Original Price and Card Discount Price) without extraneous POS columns.
+    Excludes rows where both prices are $0.00.
+
+    Columns exported:
+    - Category
+    - Item
+    - Modifier Group
+    - Choice
+    - Original Price
+    - Card Discount Price
+
+    Parameters
+    ----------
+    tree_or_dict : dict[str, Any]
+        Unified 4-tier menu tree or intermediate dictionary.
+    output_path : str
+        Target .xlsx file path.
+    cash_discount_pct : float, optional
+        Cash discount / dual pricing percentage (default 4.0%).
+    mode : str, optional
+        'multiply' (Original Price -> Card +%) or 'divide' (Card Price -> Original Price /%).
+
+    Returns
+    -------
+    str
+        The output path written to disk.
+    """
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+
+    pct = float(cash_discount_pct) if cash_discount_pct is not None else 4.0
+    factor = 1.0 + (pct / 100.0)
+    m = (mode or "multiply").strip().lower()
+
+    rows: list[dict[str, Any]] = []
+
+    # Check if this is a unified tree root with children
+    if "children" in tree_or_dict:
+        for cat_node in tree_or_dict.get("children", []):
+            cat_name = cat_node.get("name") or "Category"
+            for item_node in cat_node.get("children", []):
+                item_name = item_node.get("name") or "Item"
+                item_details = item_node.get("details", {}) or {}
+                raw_price = item_details.get("base_price", 0.0)
+                try:
+                    raw_price = float(raw_price) if raw_price is not None else 0.0
+                except (ValueError, TypeError):
+                    raw_price = 0.0
+
+                if m == "divide":
+                    card_price = round(raw_price, 2)
+                    orig_price = round(raw_price / factor, 2) if factor > 0 else card_price
+                else:  # "multiply"
+                    orig_price = round(raw_price, 2)
+                    card_price = round(raw_price * factor, 2)
+
+                # Ensure card_price is never less than orig_price (Card is higher price)
+                if card_price < orig_price:
+                    orig_price, card_price = card_price, orig_price
+
+                # Only export row if at least one price is non-zero
+                if orig_price != 0.0 or card_price != 0.0:
+                    rows.append({
+                        "category": cat_name,
+                        "item": item_name,
+                        "group": "",
+                        "choice": "",
+                        "orig_price": orig_price,
+                        "card_price": card_price,
+                    })
+
+                for mg_node in item_node.get("children", []):
+                    mg_name = mg_node.get("name") or ""
+                    for mod_node in mg_node.get("children", []):
+                        choice_name = mod_node.get("name") or ""
+                        mod_details = mod_node.get("details", {}) or {}
+                        mod_price = mod_details.get("price", 0.0)
+                        try:
+                            mod_price = float(mod_price) if mod_price is not None else 0.0
+                        except (ValueError, TypeError):
+                            mod_price = 0.0
+
+                        if m == "divide":
+                            c_card = round(mod_price, 2)
+                            c_orig = round(mod_price / factor, 2) if factor > 0 else c_card
+                        else:
+                            c_orig = round(mod_price, 2)
+                            c_card = round(mod_price * factor, 2)
+
+                        if c_card < c_orig:
+                            c_orig, c_card = c_card, c_orig
+
+                        # Only export choice row if at least one price is non-zero
+                        if c_orig != 0.0 or c_card != 0.0:
+                            rows.append({
+                                "category": cat_name,
+                                "item": item_name,
+                                "group": mg_name,
+                                "choice": choice_name,
+                                "orig_price": c_orig,
+                                "card_price": c_card,
+                            })
+
+    else:
+        # Fallback for intermediate dictionary format
+        inter = tree_or_dict if "items" in tree_or_dict else tree_to_intermediate(tree_or_dict)
+        mg_map = {mg.get("name"): mg for mg in inter.get("modifier_groups", [])}
+        for it in inter.get("items", []):
+            cat_name = it.get("category", "")
+            item_name = it.get("name", "")
+            raw_price = float(it.get("base_price", 0.0) or 0.0)
+            if m == "divide":
+                card_price = round(raw_price, 2)
+                orig_price = round(raw_price / factor, 2) if factor > 0 else card_price
+            else:
+                orig_price = round(raw_price, 2)
+                card_price = round(raw_price * factor, 2)
+
+            if card_price < orig_price:
+                orig_price, card_price = card_price, orig_price
+
+            if orig_price != 0.0 or card_price != 0.0:
+                rows.append({
+                    "category": cat_name,
+                    "item": item_name,
+                    "group": "",
+                    "choice": "",
+                    "orig_price": orig_price,
+                    "card_price": card_price,
+                })
+
+            for mg_name in it.get("modifier_groups", []):
+                mg_obj = mg_map.get(mg_name, {})
+                for mod in mg_obj.get("modifiers", []):
+                    mod_price = float(mod.get("price", 0.0) or 0.0)
+                    if m == "divide":
+                        c_card = round(mod_price, 2)
+                        c_orig = round(mod_price / factor, 2) if factor > 0 else c_card
+                    else:
+                        c_orig = round(mod_price, 2)
+                        c_card = round(mod_price * factor, 2)
+
+                    if c_card < c_orig:
+                        c_orig, c_card = c_card, c_orig
+
+                    if c_orig != 0.0 or c_card != 0.0:
+                        rows.append({
+                            "category": cat_name,
+                            "item": item_name,
+                            "group": mg_name,
+                            "choice": mod.get("name", ""),
+                            "orig_price": c_orig,
+                            "card_price": c_card,
+                        })
+
+    # Build the styled workbook
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Price Sheet"
+
+    headers = [
+        "Category",
+        "Item",
+        "Modifier Group",
+        "Choice",
+        "Original Price",
+        "Card Discount Price",
+    ]
+
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    align_left = Alignment(horizontal="left", vertical="center")
+    align_right = Alignment(horizontal="right", vertical="center")
+    thin_border = Border(
+        left=Side(style="thin", color="E2E8F0"),
+        right=Side(style="thin", color="E2E8F0"),
+        top=Side(style="thin", color="E2E8F0"),
+        bottom=Side(style="thin", color="E2E8F0"),
+    )
+    zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    data_font = Font(name="Calibri", size=10, color="1E293B")
+    card_font = Font(name="Calibri", size=10, bold=True, color="0F172A")
+
+    ws.append(headers)
+    ws.row_dimensions[1].height = 26
+
+    for col_idx in range(1, 7):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = align_right if col_idx in (5, 6) else align_left
+        cell.border = thin_border
+
+    for row_idx, r in enumerate(rows, start=2):
+        ws.row_dimensions[row_idx].height = 20
+        c1 = ws.cell(row=row_idx, column=1, value=r["category"])
+        c2 = ws.cell(row=row_idx, column=2, value=r["item"])
+        c3 = ws.cell(row=row_idx, column=3, value=r["group"])
+        c4 = ws.cell(row=row_idx, column=4, value=r["choice"])
+        c5 = ws.cell(row=row_idx, column=5, value=r["orig_price"])
+        c6 = ws.cell(row=row_idx, column=6, value=r["card_price"])
+
+        is_zebra = (row_idx % 2 == 1)
+        row_fill = zebra_fill if is_zebra else None
+
+        for cell in (c1, c2, c3, c4):
+            cell.font = data_font
+            cell.alignment = align_left
+            cell.border = thin_border
+            if row_fill:
+                cell.fill = row_fill
+
+        c5.font = data_font
+        c5.alignment = align_right
+        c5.border = thin_border
+        c5.number_format = "$#,##0.00"
+        if row_fill:
+            c5.fill = row_fill
+
+        c6.font = card_font
+        c6.alignment = align_right
+        c6.border = thin_border
+        c6.number_format = "$#,##0.00"
+        if row_fill:
+            c6.fill = row_fill
+
+    # Enable gridlines & freeze header
+    if ws.views.sheetView:
+        ws.views.sheetView[0].showGridLines = True
+    ws.freeze_panes = "A2"
+
+    # Set column widths
+    min_widths = [16, 26, 20, 20, 18, 30]
+    for col_idx, col_cells in enumerate(ws.columns, start=1):
+        col_letter = get_column_letter(col_idx)
+        max_len = 0
+        for cell in col_cells:
+            val_str = str(cell.value or "")
+            if len(val_str) > max_len:
+                max_len = len(val_str)
+        ws.column_dimensions[col_letter].width = max(max_len + 4, min_widths[col_idx - 1])
+
+    wb.save(output_path)
+    wb.close()
+    return output_path
+
+
 def export_tree_to_excel(
     tree_or_dict: dict[str, Any],
     output_path: str,
     vendor: str = "clover",
     template_path: str | None = None,
+    cash_discount_pct: float = 4.0,
+    mode: str = "multiply",
+    export_type: str = "pos_import",
 ) -> str:
     """
-    Main dispatch entry point: exports menu tree to either Clover or KwickPOS Excel format.
+    Main dispatch entry point: exports menu tree to either Clover, KwickPOS,
+    or a dedicated Dual Pricing / Cash Discount Price Sheet (.xlsx).
 
     Parameters
     ----------
@@ -735,16 +995,32 @@ def export_tree_to_excel(
     output_path : str
         Target file path (.xlsx).
     vendor : str, optional
-        'clover' or 'kwickpos' (case-insensitive). Defaults to 'clover'.
+        'clover', 'kwickpos', or 'price_sheet'. Defaults to 'clover'.
     template_path : str, optional
         Path to an existing POS export file to use as a template.
+    cash_discount_pct : float, optional
+        Cash discount / dual pricing percentage (default 4.0%).
+    mode : str, optional
+        'multiply' or 'divide' (default 'multiply').
+    export_type : str, optional
+        'pos_import' or 'price_sheet' (default 'pos_import').
 
     Returns
     -------
     str
         The resolved output file path.
     """
+    et = (export_type or "").strip().lower()
     v = (vendor or "clover").strip().lower()
+
+    if et in ("price_sheet", "dual_pricing", "cash_discount") or v in ("price_sheet", "dual_pricing", "cash_discount"):
+        return export_price_sheet_excel(
+            tree_or_dict,
+            output_path,
+            cash_discount_pct=cash_discount_pct,
+            mode=mode,
+        )
+
     if "kwick" in v:
         return export_to_kwickpos_excel(tree_or_dict, output_path, template_path=template_path)
     else:

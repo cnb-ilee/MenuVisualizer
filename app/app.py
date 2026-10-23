@@ -374,7 +374,20 @@ def export_excel():
 
     system_id = req_data.get("system_id", "clover").lower().strip()
     target_format = (req_data.get("format") or req_data.get("vendor") or "").lower().strip()
+    export_type = (req_data.get("export_type") or req_data.get("purpose") or req_data.get("type") or "").lower().strip()
     user_filename = (req_data.get("filename") or "").strip()
+
+    try:
+        cash_discount_pct = float(req_data.get("cash_discount_pct", req_data.get("pct", 4.0)) or 4.0)
+    except (ValueError, TypeError):
+        cash_discount_pct = 4.0
+
+    cash_discount_mode = (req_data.get("cash_discount_mode") or req_data.get("mode") or "multiply").lower().strip()
+
+    is_price_sheet = (
+        export_type in ("price_sheet", "dual_pricing", "cash_discount", "prices")
+        or target_format in ("price_sheet", "dual_pricing", "cash_discount", "prices")
+    )
 
     # 1. Resolve tree data
     tree_data = req_data.get("tree")
@@ -405,7 +418,7 @@ def export_excel():
                 return jsonify({"error": f"Failed to load tree: {exc}"}), 500
 
     # 2. Determine target vendor format if not explicitly provided
-    if not target_format:
+    if not is_price_sheet and not target_format:
         tree_system = (tree_data.get("details", {}).get("system") or "").lower()
         if "kwick" in tree_system or "kwick" in system_id:
             target_format = "kwickpos"
@@ -413,11 +426,15 @@ def export_excel():
             target_format = "clover"
 
     # 3. Format and sanitize output filename
-    default_vendor_label = "KwickPOS" if "kwick" in target_format else "Clover"
     today_str = datetime.now().strftime("%Y%m%d")
+    if is_price_sheet:
+        default_name = f"Menu_Dual_Pricing_Price_Sheet_{today_str}.xlsx"
+    else:
+        default_vendor_label = "KwickPOS" if "kwick" in target_format else "Clover"
+        default_name = f"{default_vendor_label}_Menu_Export_{today_str}.xlsx"
 
     if not user_filename:
-        user_filename = f"{default_vendor_label}_Menu_Export_{today_str}.xlsx"
+        user_filename = default_name
     else:
         # Enforce .xlsx extension
         if not (user_filename.lower().endswith(".xlsx") or user_filename.lower().endswith(".xls")):
@@ -426,14 +443,25 @@ def export_excel():
     # Sanitize for safe filesystem handling while keeping download filename clean
     safe_download_name = secure_filename(user_filename)
     if not safe_download_name or not safe_download_name.endswith(".xlsx"):
-        safe_download_name = f"{default_vendor_label}_Menu_Export_{today_str}.xlsx"
+        safe_download_name = default_name
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     server_filename = f"export_{timestamp}_{safe_download_name}"
     server_file_path = os.path.join(EXPORTS_DIR, server_filename)
 
     try:
-        export_tree_to_excel(tree_data, server_file_path, vendor=target_format)
+        if is_price_sheet:
+            export_tree_to_excel(
+                tree_data,
+                server_file_path,
+                vendor="price_sheet",
+                cash_discount_pct=cash_discount_pct,
+                mode=cash_discount_mode,
+                export_type="price_sheet",
+            )
+        else:
+            export_tree_to_excel(tree_data, server_file_path, vendor=target_format)
+
         return send_file(
             server_file_path,
             as_attachment=True,
