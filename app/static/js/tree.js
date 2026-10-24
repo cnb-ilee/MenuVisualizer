@@ -24,7 +24,7 @@
     systems: [],
     cashDiscount: {
       enabled: false,
-      percentage: 4.0,
+      percentage: 4,
       mode: "divide", // "divide" for Card -> Orig (÷), "multiply" for Orig -> Card (+)
     },
     inspectorCollapsed: false,
@@ -274,20 +274,21 @@
         saveCashDiscountSettings();
         updateCashDiscountStatPill();
         refreshTreePriceDisplays();
-        showToast(
-          state.cashDiscount.enabled
-            ? `Original Price enabled: Current prices divided by ${(1 + state.cashDiscount.percentage / 100).toFixed(2)}`
-            : "Original Price disabled: Current menu prices shown",
-          "info"
-        );
+        const isClover = isCloverDetected();
+        const toastMsg = state.cashDiscount.enabled
+          ? (isClover
+              ? `Clover Dual Pricing enabled: Card = Orig / ${(1 - state.cashDiscount.percentage / 100).toFixed(2)}, Orig = Card × ${(1 - state.cashDiscount.percentage / 100).toFixed(2)}`
+              : `Original Price enabled: Current prices divided by ${(1 + state.cashDiscount.percentage / 100).toFixed(2)}`)
+          : "Original Price disabled: Current menu prices shown";
+        showToast(toastMsg, "info");
       });
     }
 
     if (elements.cashDiscountPct) {
       const handlePctChange = () => {
-        let val = parseFloat(elements.cashDiscountPct.value);
-        if (isNaN(val) || val < 0) val = 0.0;
-        if (val > 100) val = 100.0;
+        let val = parseInt(elements.cashDiscountPct.value, 10);
+        if (isNaN(val) || val < 0) val = 0;
+        if (val > 100) val = 100;
         state.cashDiscount.percentage = val;
         saveCashDiscountSettings();
         updateCashDiscountStatPill();
@@ -306,12 +307,15 @@
         saveCashDiscountSettings();
         updateCashDiscountStatPill();
         refreshTreePriceDisplays();
-        showToast(
-          state.cashDiscount.mode === "multiply"
-            ? `Original Price → Card (+${state.cashDiscount.percentage.toFixed(1)}%) mode active`
-            : `Card Price → Original Price (÷${(1 + state.cashDiscount.percentage / 100).toFixed(2)}) mode active`,
-          "info"
-        );
+        const isClover = isCloverDetected();
+        const msg = isClover
+          ? (state.cashDiscount.mode === "multiply"
+              ? `Clover: Original → Card [orig / ${(1 - state.cashDiscount.percentage / 100).toFixed(2)}] active`
+              : `Clover: Card → Original [card × ${(1 - state.cashDiscount.percentage / 100).toFixed(2)}] active`)
+          : (state.cashDiscount.mode === "multiply"
+              ? `Original Price → Card (+${state.cashDiscount.percentage}%) mode active`
+              : `Card Price → Original Price (÷${(1 + state.cashDiscount.percentage / 100).toFixed(2)}) mode active`);
+        showToast(msg, "info");
       });
     }
   }
@@ -327,7 +331,7 @@
         const parsed = JSON.parse(saved);
         state.cashDiscount.enabled = Boolean(parsed.enabled);
         if (typeof parsed.percentage === "number" && !isNaN(parsed.percentage) && parsed.percentage >= 0) {
-          state.cashDiscount.percentage = parsed.percentage;
+          state.cashDiscount.percentage = Math.round(parsed.percentage);
         }
         if (parsed.mode === "multiply" || parsed.mode === "divide") {
           state.cashDiscount.mode = parsed.mode;
@@ -356,32 +360,94 @@
     } catch (_) {}
   }
 
+  function isCloverDetected() {
+    const sys = (
+      state.currentSystem ||
+      (state.treeData && state.treeData.details && state.treeData.details.system) ||
+      ""
+    ).toLowerCase();
+    return sys.includes("clover");
+  }
+
   function updateCashDiscountStatPill() {
     const isMultiply = (state.cashDiscount.mode === "multiply");
-    const factor = 1 + (state.cashDiscount.percentage / 100);
-    if (elements.cashDiscountDivisorLabel) {
-      elements.cashDiscountDivisorLabel.textContent = isMultiply ? `%(×${factor.toFixed(2)})` : `%(÷${factor.toFixed(2)})`;
-    }
-    if (!elements.statCashDiscountPill || !elements.statCashDiscountVal) return;
-    if (state.cashDiscount.enabled) {
-      elements.statCashDiscountPill.style.display = "inline-flex";
-      elements.statCashDiscountVal.textContent = isMultiply ? `+${state.cashDiscount.percentage.toFixed(1)}%` : `÷${factor.toFixed(2)}`;
-      elements.statCashDiscountPill.title = isMultiply
-        ? `Dual Pricing active: Card Price = Original Price × ${factor.toFixed(2)} (+${state.cashDiscount.percentage.toFixed(1)}%)`
-        : `Original Price active: Original Price = Current Menu Price ÷ ${factor.toFixed(2)} (-${state.cashDiscount.percentage.toFixed(1)}%)`;
+    const isClover = isCloverDetected();
+    const pct = state.cashDiscount.percentage;
+
+    if (isClover) {
+      // Clover Margin Formula:
+      // Card Price = Original / (1 - percentage)
+      // Original Price = Card * (1 - percentage)
+      const marginFactor = 1 - (pct / 100);
+      if (elements.cashDiscountDivisorLabel) {
+        elements.cashDiscountDivisorLabel.textContent = isMultiply
+          ? `%(÷${marginFactor.toFixed(2)})`
+          : `%(×${marginFactor.toFixed(2)})`;
+      }
+      if (!elements.statCashDiscountPill || !elements.statCashDiscountVal) return;
+      if (state.cashDiscount.enabled) {
+        elements.statCashDiscountPill.style.display = "inline-flex";
+        elements.statCashDiscountVal.textContent = isMultiply
+          ? `÷${marginFactor.toFixed(2)}`
+          : `×${marginFactor.toFixed(2)}`;
+        elements.statCashDiscountPill.title = isMultiply
+          ? `Clover Dual Pricing active: Card Price = Original Price ÷ ${marginFactor.toFixed(2)} [Orig / (1 - ${pct}%)]`
+          : `Clover Dual Pricing active: Original Price = Card Price × ${marginFactor.toFixed(2)} [Card × (1 - ${pct}%)]`;
+      } else {
+        elements.statCashDiscountPill.style.display = "none";
+      }
     } else {
-      elements.statCashDiscountPill.style.display = "none";
+      // KwickPOS & simple markup:
+      // Card Price = Original * (1 + percentage)
+      // Original Price = Card / (1 + percentage)
+      const markupFactor = 1 + (pct / 100);
+      if (elements.cashDiscountDivisorLabel) {
+        elements.cashDiscountDivisorLabel.textContent = isMultiply
+          ? `%(×${markupFactor.toFixed(2)})`
+          : `%(÷${markupFactor.toFixed(2)})`;
+      }
+      if (!elements.statCashDiscountPill || !elements.statCashDiscountVal) return;
+      if (state.cashDiscount.enabled) {
+        elements.statCashDiscountPill.style.display = "inline-flex";
+        elements.statCashDiscountVal.textContent = isMultiply
+          ? `+${pct}%`
+          : `÷${markupFactor.toFixed(2)}`;
+        elements.statCashDiscountPill.title = isMultiply
+          ? `Dual Pricing active: Card Price = Original Price × ${markupFactor.toFixed(2)} (+${pct}%)`
+          : `Original Price active: Original Price = Current Menu Price ÷ ${markupFactor.toFixed(2)} (-${pct}%)`;
+      } else {
+        elements.statCashDiscountPill.style.display = "none";
+      }
     }
   }
 
   function calculateSecondaryPrice(currentPrice) {
     if (typeof currentPrice !== "number" || isNaN(currentPrice)) return 0.0;
-    const factor = 1 + (state.cashDiscount.percentage / 100);
-    if (state.cashDiscount.mode === "multiply") {
-      return Math.round(currentPrice * factor * 100) / 100;
+    const isClover = isCloverDetected();
+    const pct = state.cashDiscount.percentage;
+
+    if (isClover) {
+      // Clover Margin Formula:
+      // Original -> Card: original / (1 - percentage)
+      // Card -> Original: card * (1 - percentage)
+      const marginFactor = 1 - (pct / 100);
+      if (state.cashDiscount.mode === "multiply") {
+        if (marginFactor <= 0) return currentPrice;
+        return Math.round((currentPrice / marginFactor) * 100) / 100;
+      } else {
+        return Math.round((currentPrice * marginFactor) * 100) / 100;
+      }
     } else {
-      if (factor <= 0) return currentPrice;
-      return Math.round((currentPrice / factor) * 100) / 100;
+      // KwickPOS & simple markup:
+      // Original -> Card: original * (1 + percentage)
+      // Card -> Original: card / (1 + percentage)
+      const markupFactor = 1 + (pct / 100);
+      if (state.cashDiscount.mode === "multiply") {
+        return Math.round(currentPrice * markupFactor * 100) / 100;
+      } else {
+        if (markupFactor <= 0) return currentPrice;
+        return Math.round((currentPrice / markupFactor) * 100) / 100;
+      }
     }
   }
 
@@ -592,9 +658,9 @@
     const btn = elements.btnDoExport;
     const originalText = btn ? btn.innerHTML : "📥 Download Excel File";
 
-    let discountPct = 4.0;
+    let discountPct = 4;
     if (elements.exportDiscountPct) {
-      const parsed = parseFloat(elements.exportDiscountPct.value);
+      const parsed = parseInt(elements.exportDiscountPct.value, 10);
       if (!isNaN(parsed) && parsed >= 0) discountPct = parsed;
     }
 
@@ -1005,23 +1071,25 @@
 
       if (cdActive) {
         const isMultiply = (state.cashDiscount.mode === "multiply");
-        const factor = 1 + (cdPct / 100);
+        const isClover = isCloverDetected();
+        const factor = isClover ? (1 - (cdPct / 100)) : (1 + (cdPct / 100));
+        const factorDesc = isClover ? `× ${factor.toFixed(2)}` : `÷ ${factor.toFixed(2)}`;
         const secondBase = calculateSecondaryPrice(menuBase);
         pill.className = "node-price-pill node-dual-price-pill";
         if (isMultiply) {
           pill.innerHTML = `
             <span class="cash-price" title="Original Cash Price">&dollar;${menuBase.toFixed(2)}</span>
             <span class="card-price-divider">/</span>
-            <span class="card-price" title="Card Price (+${cdPct.toFixed(1)}%)">💳 &dollar;${secondBase.toFixed(2)}</span>
+            <span class="card-price" title="Card Price (+${cdPct}%)">💳 &dollar;${secondBase.toFixed(2)}</span>
           `;
-          pill.title = `Original (Cash): $${menuBase.toFixed(2)} | Card (+${cdPct.toFixed(1)}%): $${secondBase.toFixed(2)}`;
+          pill.title = `Original (Cash): $${menuBase.toFixed(2)} | Card (+${cdPct}%): $${secondBase.toFixed(2)}`;
         } else {
           pill.innerHTML = `
-            <span class="cash-price" title="Original Price (Current ÷ ${factor.toFixed(2)})">💵 &dollar;${secondBase.toFixed(2)}</span>
+            <span class="cash-price" title="Original Price (Current ${factorDesc})">💵 &dollar;${secondBase.toFixed(2)}</span>
             <span class="card-price-divider">/</span>
             <span class="card-price" title="Current Menu Price">&dollar;${menuBase.toFixed(2)}</span>
           `;
-          pill.title = `Original Price: $${secondBase.toFixed(2)} (Current $${menuBase.toFixed(2)} ÷ ${factor.toFixed(2)}) | Current Menu Price: $${menuBase.toFixed(2)}`;
+          pill.title = `Original Price: $${secondBase.toFixed(2)} (Current $${menuBase.toFixed(2)} ${factorDesc}) | Current Menu Price: $${menuBase.toFixed(2)}`;
         }
       } else {
         pill.className = "node-price-pill";
@@ -1048,7 +1116,9 @@
 
         if (cdActive) {
           const isMultiply = (state.cashDiscount.mode === "multiply");
-          const factor = 1 + (cdPct / 100);
+          const isClover = isCloverDetected();
+          const factor = isClover ? (1 - (cdPct / 100)) : (1 + (cdPct / 100));
+          const factorDesc = isClover ? `×${factor.toFixed(2)}` : `÷${factor.toFixed(2)}`;
           const secondModPrice = calculateSecondaryPrice(modCashPrice);
           pill.className = "node-price-pill node-mod-price-pill node-dual-price-pill node-mod-dual-pill";
 
@@ -1059,12 +1129,12 @@
               pill.innerHTML = `
                 <span class="cash-price" title="Original Option & Final">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${currentFinal.toFixed(2)})</span></span>
                 <span class="card-price-divider">/</span>
-                <span class="card-price" title="Card Option & Final (+${cdPct.toFixed(1)}%)">💳 +&dollar;${secondModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${secondFinal.toFixed(2)})</span></span>
+                <span class="card-price" title="Card Option & Final (+${cdPct}%)">💳 +&dollar;${secondModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${secondFinal.toFixed(2)})</span></span>
               `;
-              pill.title = `Original: +$${modCashPrice.toFixed(2)} (Total $${currentFinal.toFixed(2)}) | Card (+${cdPct.toFixed(1)}%): +$${secondModPrice.toFixed(2)} (Total $${secondFinal.toFixed(2)})`;
+              pill.title = `Original: +$${modCashPrice.toFixed(2)} (Total $${currentFinal.toFixed(2)}) | Card (+${cdPct}%): +$${secondModPrice.toFixed(2)} (Total $${secondFinal.toFixed(2)})`;
             } else {
               pill.innerHTML = `
-                <span class="cash-price" title="Original Option & Final (÷${factor.toFixed(2)})">💵 +&dollar;${secondModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${secondFinal.toFixed(2)})</span></span>
+                <span class="cash-price" title="Original Option & Final (${factorDesc})">💵 +&dollar;${secondModPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${secondFinal.toFixed(2)})</span></span>
                 <span class="card-price-divider">/</span>
                 <span class="card-price" title="Current Menu Option & Final">+&dollar;${modCashPrice.toFixed(2)} <span class="node-mod-final-price">(&dollar;${currentFinal.toFixed(2)})</span></span>
               `;
@@ -1075,12 +1145,12 @@
               pill.innerHTML = `
                 <span class="cash-price" title="Original Option Surcharge">+&dollar;${modCashPrice.toFixed(2)}</span>
                 <span class="card-price-divider">/</span>
-                <span class="card-price" title="Card Option Surcharge (+${cdPct.toFixed(1)}%)">💳 +&dollar;${secondModPrice.toFixed(2)}</span>
+                <span class="card-price" title="Card Option Surcharge (+${cdPct}%)">💳 +&dollar;${secondModPrice.toFixed(2)}</span>
               `;
-              pill.title = `Option Surcharge: Original +$${modCashPrice.toFixed(2)} | Card (+${cdPct.toFixed(1)}%) +$${secondModPrice.toFixed(2)}`;
+              pill.title = `Option Surcharge: Original +$${modCashPrice.toFixed(2)} | Card (+${cdPct}%): +$${secondModPrice.toFixed(2)}`;
             } else {
               pill.innerHTML = `
-                <span class="cash-price" title="Original Option Surcharge (÷${factor.toFixed(2)})">💵 +&dollar;${secondModPrice.toFixed(2)}</span>
+                <span class="cash-price" title="Original Option Surcharge (${factorDesc})">💵 +&dollar;${secondModPrice.toFixed(2)}</span>
                 <span class="card-price-divider">/</span>
                 <span class="card-price" title="Current Option Surcharge">+&dollar;${modCashPrice.toFixed(2)}</span>
               `;

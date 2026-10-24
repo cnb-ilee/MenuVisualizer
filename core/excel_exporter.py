@@ -726,6 +726,7 @@ def export_price_sheet_excel(
     output_path: str,
     cash_discount_pct: float = 4.0,
     mode: str = "multiply",
+    vendor: str | None = None,
 ) -> str:
     """
     Export a simplified, clean Price Sheet focusing strictly on Dual Pricing
@@ -759,8 +760,43 @@ def export_price_sheet_excel(
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
     pct = float(cash_discount_pct) if cash_discount_pct is not None else 4.0
-    factor = 1.0 + (pct / 100.0)
     m = (mode or "multiply").strip().lower()
+
+    detected_system = (
+        tree_or_dict.get("details", {}).get("system")
+        or tree_or_dict.get("system")
+        or (vendor if vendor and vendor not in ("price_sheet", "dual_pricing", "cash_discount", "prices") else "")
+        or ""
+    ).strip().lower()
+    is_clover = "clover" in detected_system
+
+    def _calc_prices(raw_p: float) -> tuple[float, float]:
+        if is_clover:
+            # Clover Margin Formula:
+            # Card = Original / (1 - percentage)
+            # Original = Card * (1 - percentage)
+            margin_factor = 1.0 - (pct / 100.0)
+            if m == "divide":
+                card = round(raw_p, 2)
+                orig = round(raw_p * margin_factor, 2)
+            else:
+                orig = round(raw_p, 2)
+                card = round(raw_p / margin_factor, 2) if margin_factor > 0 else orig
+        else:
+            # KwickPOS & simple markup:
+            # Card = Original * (1 + percentage)
+            # Original = Card / (1 + percentage)
+            markup_factor = 1.0 + (pct / 100.0)
+            if m == "divide":
+                card = round(raw_p, 2)
+                orig = round(raw_p / markup_factor, 2) if markup_factor > 0 else card
+            else:
+                orig = round(raw_p, 2)
+                card = round(raw_p * markup_factor, 2)
+
+        if card < orig:
+            orig, card = card, orig
+        return orig, card
 
     rows: list[dict[str, Any]] = []
 
@@ -777,16 +813,7 @@ def export_price_sheet_excel(
                 except (ValueError, TypeError):
                     raw_price = 0.0
 
-                if m == "divide":
-                    card_price = round(raw_price, 2)
-                    orig_price = round(raw_price / factor, 2) if factor > 0 else card_price
-                else:  # "multiply"
-                    orig_price = round(raw_price, 2)
-                    card_price = round(raw_price * factor, 2)
-
-                # Ensure card_price is never less than orig_price (Card is higher price)
-                if card_price < orig_price:
-                    orig_price, card_price = card_price, orig_price
+                orig_price, card_price = _calc_prices(raw_price)
 
                 # Only export row if at least one price is non-zero
                 if orig_price != 0.0 or card_price != 0.0:
@@ -810,15 +837,7 @@ def export_price_sheet_excel(
                         except (ValueError, TypeError):
                             mod_price = 0.0
 
-                        if m == "divide":
-                            c_card = round(mod_price, 2)
-                            c_orig = round(mod_price / factor, 2) if factor > 0 else c_card
-                        else:
-                            c_orig = round(mod_price, 2)
-                            c_card = round(mod_price * factor, 2)
-
-                        if c_card < c_orig:
-                            c_orig, c_card = c_card, c_orig
+                        c_orig, c_card = _calc_prices(mod_price)
 
                         # Only export choice row if at least one price is non-zero
                         if c_orig != 0.0 or c_card != 0.0:
@@ -839,15 +858,7 @@ def export_price_sheet_excel(
             cat_name = it.get("category", "")
             item_name = it.get("name", "")
             raw_price = float(it.get("base_price", 0.0) or 0.0)
-            if m == "divide":
-                card_price = round(raw_price, 2)
-                orig_price = round(raw_price / factor, 2) if factor > 0 else card_price
-            else:
-                orig_price = round(raw_price, 2)
-                card_price = round(raw_price * factor, 2)
-
-            if card_price < orig_price:
-                orig_price, card_price = card_price, orig_price
+            orig_price, card_price = _calc_prices(raw_price)
 
             if orig_price != 0.0 or card_price != 0.0:
                 rows.append({
@@ -863,15 +874,7 @@ def export_price_sheet_excel(
                 mg_obj = mg_map.get(mg_name, {})
                 for mod in mg_obj.get("modifiers", []):
                     mod_price = float(mod.get("price", 0.0) or 0.0)
-                    if m == "divide":
-                        c_card = round(mod_price, 2)
-                        c_orig = round(mod_price / factor, 2) if factor > 0 else c_card
-                    else:
-                        c_orig = round(mod_price, 2)
-                        c_card = round(mod_price * factor, 2)
-
-                    if c_card < c_orig:
-                        c_orig, c_card = c_card, c_orig
+                    c_orig, c_card = _calc_prices(mod_price)
 
                     if c_orig != 0.0 or c_card != 0.0:
                         rows.append({
@@ -1019,6 +1022,7 @@ def export_tree_to_excel(
             output_path,
             cash_discount_pct=cash_discount_pct,
             mode=mode,
+            vendor=vendor,
         )
 
     if "kwick" in v:

@@ -246,6 +246,28 @@ def run() -> bool:
         ws_div = wb_div["Price Sheet"]
         all_passed &= _test("Divide mode price sheet has matching headers", [ws_div.cell(row=1, column=i).value for i in range(1, 7)] == expected_headers)
 
+        # Verify Clover uses margin formula: Card = Orig / (1 - pct) = Orig / 0.96
+        clover_margin_checked = False
+        for r_idx in range(2, ws.max_row + 1):
+            o_val = ws.cell(row=r_idx, column=5).value
+            c_val = ws.cell(row=r_idx, column=6).value
+            if isinstance(o_val, (int, float)) and o_val > 0:
+                expected_clover_card = round(o_val / 0.96, 2)
+                clover_margin_checked = (c_val == expected_clover_card)
+                break
+        all_passed &= _test("Clover price sheet uses margin formula [Card = Orig / (1 - pct)]", clover_margin_checked)
+
+        # Verify KwickPOS uses simple markup formula in divide mode: Orig = Card / (1 + pct) = Card / 1.04
+        kwick_markup_checked = False
+        for r_idx in range(2, ws_div.max_row + 1):
+            o_val = ws_div.cell(row=r_idx, column=5).value
+            c_val = ws_div.cell(row=r_idx, column=6).value
+            if isinstance(c_val, (int, float)) and c_val > 0:
+                expected_kwick_orig = round(c_val / 1.04, 2)
+                kwick_markup_checked = (o_val == expected_kwick_orig)
+                break
+        all_passed &= _test("KwickPOS price sheet uses simple markup formula [Orig = Card / (1 + pct)]", kwick_markup_checked)
+
     print("\n" + "=" * 60)
     print(f"  EXCEL EXPORTER SUITE: {'ALL PASSED' if all_passed else 'FAILED'}")
     print("=" * 60)
