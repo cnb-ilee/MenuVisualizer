@@ -61,9 +61,18 @@
     statItems: document.getElementById("stat-items"),
     statModgroups: document.getElementById("stat-modgroups"),
     statAudit: document.getElementById("stat-audit"),
-    statKr: document.getElementById("stat-kr"),
+    statAuditPill: document.getElementById("stat-audit-pill"),
     searchCount: document.getElementById("search-count"),
     searchMatches: document.getElementById("search-matches"),
+    tabBtnInspector: document.getElementById("tab-btn-inspector"),
+    tabBtnIssues: document.getElementById("tab-btn-issues"),
+    tabContentInspector: document.getElementById("tab-content-inspector"),
+    tabContentIssues: document.getElementById("tab-content-issues"),
+    inspectorIssuesCount: document.getElementById("inspector-issues-count"),
+    issuesSearchInput: document.getElementById("issues-search-input"),
+    issuesFilterCount: document.getElementById("issues-filter-count"),
+    issuesListContainer: document.getElementById("issues-list-container"),
+    groupPosPriceBasis: document.getElementById("group-pos-price-basis"),
     toggleCashDiscount: document.getElementById("toggle-cash-discount"),
     cashDiscountContainer: document.getElementById("cash-discount-container"),
     cashDiscountPct: document.getElementById("cash-discount-pct"),
@@ -263,6 +272,45 @@
         setExportPurpose("price_sheet");
       });
     }
+
+    // Inspector & Issues Tabs Navigation
+    if (elements.tabBtnInspector) {
+      elements.tabBtnInspector.addEventListener("click", () => {
+        switchInspectorTab("inspector");
+      });
+    }
+    if (elements.tabBtnIssues) {
+      elements.tabBtnIssues.addEventListener("click", () => {
+        switchInspectorTab("issues");
+      });
+    }
+    if (elements.statAuditPill) {
+      elements.statAuditPill.style.cursor = "pointer";
+      elements.statAuditPill.title = "Click to inspect all menu issues";
+      elements.statAuditPill.addEventListener("click", () => {
+        if (state.inspectorCollapsed) {
+          toggleInspector(false);
+        }
+        switchInspectorTab("issues");
+      });
+    }
+    if (elements.issuesSearchInput) {
+      elements.issuesSearchInput.addEventListener("input", (e) => {
+        filterIssues(e.target.value);
+      });
+    }
+
+    // Export Modal Price Basis toggle listeners
+    const priceBasisRadios = document.querySelectorAll('input[name="export-price-basis"]');
+    priceBasisRadios.forEach((radio) => {
+      radio.addEventListener("change", (e) => {
+        const val = e.target.value;
+        const isPriceSheet = (document.querySelector('input[name="export-purpose"]:checked')?.value === "price_sheet");
+        if (elements.groupPriceSheetOptions) {
+          elements.groupPriceSheetOptions.style.display = (isPriceSheet || val === "card") ? "block" : "none";
+        }
+      });
+    });
 
     // Cash Discount Dual Pricing Listeners
     if (elements.toggleCashDiscount) {
@@ -550,8 +598,12 @@
     if (elements.groupTargetPos) {
       elements.groupTargetPos.style.display = isPriceSheet ? "none" : "block";
     }
+    if (elements.groupPosPriceBasis) {
+      elements.groupPosPriceBasis.style.display = isPriceSheet ? "none" : "block";
+    }
+    const currentPriceBasis = document.querySelector('input[name="export-price-basis"]:checked')?.value || "original";
     if (elements.groupPriceSheetOptions) {
-      elements.groupPriceSheetOptions.style.display = isPriceSheet ? "block" : "none";
+      elements.groupPriceSheetOptions.style.display = (isPriceSheet || currentPriceBasis === "card") ? "block" : "none";
     }
 
     // Auto-update filename to match new purpose if user hasn't typed a custom name
@@ -605,6 +657,10 @@
     const isKwick = currentSys.includes("kwick");
     const initialFormat = isKwick ? "kwickpos" : "clover";
 
+    // Reset price basis to original default
+    const origBasisRadio = document.querySelector('input[name="export-price-basis"][value="original"]');
+    if (origBasisRadio) origBasisRadio.checked = true;
+
     // Sync dual pricing values with current state
     if (elements.exportDiscountPct) {
       elements.exportDiscountPct.value = state.cashDiscount.percentage;
@@ -645,6 +701,9 @@
     const selectedFormatRadio = document.querySelector('input[name="export-format"]:checked');
     const selectedFormat = selectedFormatRadio ? selectedFormatRadio.value : "clover";
 
+    const selectedPriceBasisRadio = document.querySelector('input[name="export-price-basis"]:checked');
+    const priceBasis = selectedPriceBasisRadio ? selectedPriceBasisRadio.value : "original";
+
     let filename = elements.exportFilenameInput ? elements.exportFilenameInput.value.trim() : "";
     if (!filename) {
       filename = isPriceSheet ? getDefaultExportFilename("price_sheet") : getDefaultExportFilename(selectedFormat);
@@ -680,6 +739,7 @@
         tree: state.treeData,
         export_type: isPriceSheet ? "price_sheet" : "pos_import",
         format: isPriceSheet ? "price_sheet" : selectedFormat,
+        price_basis: priceBasis,
         cash_discount_pct: discountPct,
         cash_discount_mode: discountMode,
       };
@@ -1027,15 +1087,854 @@
   }
 
   // ------------------------------------------------------------------
+  // 2.7. Live Audit Engine & Issue Management (Client-Side)
+  // ------------------------------------------------------------------
+
+  function auditTextGrammar(fieldName, text, addWarning) {
+    if (!text || typeof text !== "string") return;
+    const val = text.trim();
+    if (!val) return;
+
+    // 1. Unbalanced brackets / parentheses / unclosed quotes
+    const pairs = [["(", ")"], ["[", "]"], ["{", "}"]];
+    for (const [openB, closeB] of pairs) {
+      const cOpen = (val.match(new RegExp("\\" + openB, "g")) || []).length;
+      const cClose = (val.match(new RegExp("\\" + closeB, "g")) || []).length;
+      if (cOpen !== cClose) {
+        addWarning(
+          "GRAMMAR_OR_SPELLING_WARNING",
+          `${fieldName} '${val}': Unbalanced '${openB}${closeB}' brackets (${cOpen} open vs ${cClose} close).`,
+          "warning"
+        );
+      }
+    }
+    if ((val.match(/"/g) || []).length % 2 !== 0) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Unclosed double quotation mark '\"'.`,
+        "warning"
+      );
+    }
+
+    // 2. Consecutive repeated identical words
+    const enDup = val.match(/\b([a-zA-Z]{2,})\s+\1\b/i);
+    if (enDup) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Repeated consecutive word '${enDup[1]}'.`,
+        "warning"
+      );
+    }
+    const krDup = val.match(/([가-힣]{2,})\s+\1/);
+    if (krDup) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Repeated consecutive Korean word '${krDup[1]}'.`,
+        "warning"
+      );
+    }
+
+    // 3. Excessive repeated punctuation (e.g. ",,", ";;", "??", "!!")
+    if (/([,;:?!]){2,}/.test(val)) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Consecutive duplicate punctuation detected.`,
+        "warning"
+      );
+    }
+
+    // 4. Incomplete Korean Hangul (standalone Jamo like "치킨ㄱ" or repeated Jamo like "ㅋㅋㅋㅋ")
+    const jamoMatch = val.match(/[\u3131-\u318e]/);
+    if (jamoMatch) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Uncomposed standalone Korean character (Jamo '${jamoMatch[0]}') detected.`,
+        "warning"
+      );
+    } else {
+      const repeatedJamo = val.match(/([ㄱ-ㅎㅏ-ㅣ])\1+/);
+      if (repeatedJamo) {
+        addWarning(
+          "GRAMMAR_OR_SPELLING_WARNING",
+          `${fieldName} '${val}': Informal Korean consonant/vowel repetition detected.`,
+          "warning"
+        );
+      }
+    }
+
+    // 5. Excessive repeated letters / elongation (3+ identical letters, e.g. "Cooool", "aaaaa")
+    const elongatedMatch = val.match(/([a-zA-Z가-힣])\1{2,}/i);
+    if (elongatedMatch) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Excessive repeated characters '${elongatedMatch[0]}' (potential typo or elongation).`,
+        "warning"
+      );
+    }
+
+    // 6. Obvious placeholder / testing text or keyboard mashing (e.g. "gibberish", "asdfghjk", "zxcvbnm", "ㅁㄴㅇㄹ")
+    const placeholderMatch = val.match(/\b(gibberish|placeholder|dummy)\b/i);
+    if (placeholderMatch) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Test or placeholder text '${placeholderMatch[0]}' detected.`,
+        "warning"
+      );
+    }
+    const keyboardWalk = val.match(/(asdfgh|qwertyui|zxcvbnm|ㅁㄴㅇㄹ|ㅂㅈㄷㄱ)/i);
+    if (keyboardWalk) {
+      addWarning(
+        "GRAMMAR_OR_SPELLING_WARNING",
+        `${fieldName} '${val}': Potential keyboard-mashing sequence detected in '${keyboardWalk[0]}'.`,
+        "warning"
+      );
+    }
+
+    // 7. Common Korean restaurant menu typos
+    const koreanTypos = {
+      "찌게": "찌개",
+      "감밥": "김밥",
+      "떡복이": "떡볶이",
+      "떡복기": "떡볶이",
+      "떡볶기": "떡볶이",
+      "육계장": "육개장",
+      "복음밥": "볶음밥",
+      "덥밥": "덮밥",
+      "갈국수": "칼국수",
+      "비빕밥": "비빔밥"
+    };
+    for (const [typo, correction] of Object.entries(koreanTypos)) {
+      if (val.includes(typo)) {
+        addWarning(
+          "GRAMMAR_OR_SPELLING_WARNING",
+          `${fieldName} '${val}': Common Korean typo '${typo}' detected (suggested spelling: '${correction}').`,
+          "warning"
+        );
+      }
+    }
+
+    // 8. Common English restaurant menu typos
+    const englishTypos = [
+      [/\b([sS])andwitch(es)?\b/, "Sandwich"],
+      [/\b([tT])omatos\b/, "Tomatoes"],
+      [/\b([pP])otatos\b/, "Potatoes"],
+      [/\b([bB])everge(s)?\b/, "Beverage"],
+      [/\b([bB])evarag(es)?\b/, "Beverage"],
+      [/\b([cC])heeze\b/, "Cheese"],
+      [/\b([aA])petizer(s)?\b/, "Appetizer"],
+      [/\b([dD])esert(s)?\b/, "Dessert"],
+      [/\b([cC])hiken\b/, "Chicken"],
+      [/\b([bB])urgar(s)?\b/, "Burger"],
+      [/\b([eE])ntre\b/, "Entree"],
+      [/\b([sS])ource\b/, "Sauce"],
+      [/\b([rR])estaraunt\b/, "Restaurant"],
+      [/\b([rR])esturant\b/, "Restaurant"],
+      [/\b([cC])offe\b/, "Coffee"],
+      [/\b([eE])xpresso\b/, "Espresso"],
+      [/\b([sS])peical\b/, "Special"],
+      [/\b([fF])rys\b/, "Fries"],
+      [/\b([oO])mlet(e)?\b/, "Omelet"],
+      [/\b([nN])oodels\b/, "Noodles"],
+      [/\b([bB])arbeque\b/, "Barbecue"],
+    ];
+    for (const [re, suggestion] of englishTypos) {
+      const match = val.match(re);
+      if (match) {
+        addWarning(
+          "GRAMMAR_OR_SPELLING_WARNING",
+          `${fieldName} '${val}': Possible English spelling error '${match[0]}' (suggested spelling: '${suggestion}').`,
+          "warning"
+        );
+      }
+    }
+  }
+
+  const DYNAMIC_AUDIT_CODES = new Set([
+    "GRAMMAR_OR_SPELLING_WARNING",
+    "MISSING_PRINTER_ROUTING",
+    "POSSIBLE_MISSING_MODIFIERS",
+    "MODIFIER_EXCEEDS_BASE_PRICE",
+  ]);
+
+  function recheckNodeAudits(node) {
+    if (!node) return;
+    const details = node.details || (node.details = {});
+    const ignoredSigs = details.ignored_signatures || details.ignored_warnings || [];
+
+    // Retain existing non-dynamic warnings (from server / other rules)
+    const existingNonDynamic = (details.audit_warnings || []).filter(w => !DYNAMIC_AUDIT_CODES.has(w.code));
+    const newWarnings = [...existingNonDynamic];
+    const newErrors = existingNonDynamic.map(w => w.code);
+
+    function addWarning(code, message, severity = "warning") {
+      const sig = `${code}:${message}`;
+      if (ignoredSigs.includes(sig)) {
+        return;
+      }
+      if (!newErrors.includes(code)) {
+        newErrors.push(code);
+      }
+      if (!newWarnings.some(w => w.code === code && w.message === message)) {
+        newWarnings.push({ code, message, severity });
+      }
+    }
+
+    // 1. Grammar checks on text fields
+    auditTextGrammar("Name", node.name || "", addWarning);
+    auditTextGrammar("Alternate Name", node.alt_name || "", addWarning);
+    const desc = details.description || details.Description;
+    if (desc) {
+      auditTextGrammar("Description", desc, addWarning);
+    }
+
+    const currentSys = (state.currentSystem || (state.treeData && state.treeData.details && state.treeData.details.system) || "").toLowerCase();
+    const isKwick = currentSys.includes("kwick");
+    const nodeType = (node.type || "").toLowerCase();
+
+    // 2. Item-specific rules
+    if (nodeType === "item") {
+      // Kitchen / KDS Printer Routing Check
+      if (!isKwick) {
+        const printers = details.printers || [];
+        if (!Array.isArray(printers) || printers.length === 0) {
+          addWarning(
+            "MISSING_PRINTER_ROUTING",
+            `No kitchen printers or KDS routing stations configured for '${node.name || "Item"}'. Orders placed on POS will not print or display in the kitchen.`,
+            "error"
+          );
+        }
+      }
+
+      // Combo integrity check
+      const combinedName = `${node.name || ""} ${node.alt_name || ""}`;
+      const hasComboKeyword = /(combo|set|choice|selection|custom|platter|bundle|option|세트|콤보)/i.test(combinedName);
+      const hasModGroups = Array.isArray(node.children) && node.children.some(c => (c.type || "").toLowerCase() === "modifier_group");
+      if (hasComboKeyword && !hasModGroups) {
+        addWarning(
+          "POSSIBLE_MISSING_MODIFIERS",
+          `Item name '${node.name || "Item"}' indicates a combo, set, or choice, but zero modifier groups are linked. Cashiers may be unable to capture choices.`,
+          "warning"
+        );
+      }
+
+      // Recheck children modifiers if item base price changed
+      const basePrice = typeof details.base_price === "number" ? details.base_price : 0;
+      if (Array.isArray(node.children)) {
+        node.children.forEach(mg => {
+          if (Array.isArray(mg.children)) {
+            mg.children.forEach(mod => {
+              mod.parentItemBasePrice = basePrice;
+              recheckNodeAudits(mod);
+              updateTreeNodeDOM(mod);
+            });
+          }
+        });
+      }
+    }
+
+    // 3. Modifier-specific rules
+    if (nodeType === "modifier") {
+      const modPrice = parseFloat(details.price) || 0;
+      const parentBase = parseFloat(node.parentItemBasePrice) || 0;
+      if (parentBase > 0 && modPrice > parentBase) {
+        addWarning(
+          "MODIFIER_EXCEEDS_BASE_PRICE",
+          `Modifier '${node.name || "Option"}' price ($${modPrice.toFixed(2)}) exceeds parent item base price ($${parentBase.toFixed(2)}).`,
+          "warning"
+        );
+      }
+    }
+
+    // Update node details
+    details.audit_warnings = newWarnings;
+    details.errors = newErrors;
+  }
+
+  function dismissWarningForNode(node, code, message) {
+    if (!node) return;
+    const details = node.details || (node.details = {});
+    const dismissed = details.dismissed_warnings || (details.dismissed_warnings = []);
+    const ignoredSigs = details.ignored_signatures || (details.ignored_signatures = []);
+
+    const currentWarnings = details.audit_warnings || [];
+    const remainingWarnings = [];
+
+    currentWarnings.forEach((w) => {
+      const isMatch = message ? (w.code === code && w.message === message) : (w.code === code);
+      if (isMatch) {
+        if (!dismissed.some(d => d.code === w.code && d.message === w.message)) {
+          dismissed.push({ code: w.code, message: w.message, severity: w.severity || "warning" });
+        }
+        const sig = `${w.code}:${w.message}`;
+        if (!ignoredSigs.includes(sig)) ignoredSigs.push(sig);
+      } else {
+        remainingWarnings.push(w);
+      }
+    });
+
+    // If details.errors had error codes without audit_warnings objects
+    if (currentWarnings.length === 0 && Array.isArray(details.errors)) {
+      if (details.errors.includes(code)) {
+        const msg = message || `Issue flagged: ${code}`;
+        if (!dismissed.some(d => d.code === code && d.message === msg)) {
+          dismissed.push({ code: code, message: msg, severity: "warning" });
+        }
+        const sig = `${code}:${msg}`;
+        if (!ignoredSigs.includes(sig)) ignoredSigs.push(sig);
+      }
+    }
+
+    details.audit_warnings = remainingWarnings;
+    details.errors = remainingWarnings.map(w => w.code).filter((v, i, a) => a.indexOf(v) === i);
+    details.ignored_warnings = ignoredSigs;
+
+    updateTreeNodeDOM(node);
+    updateInspectorAuditBox(node);
+    recalculateTreeAuditSummary(state.treeData);
+    populateIssuesTab(state.treeData);
+    showToast(`Warning dismissed: ${code}`, "info");
+  }
+
+  function clearAllWarningsForNode(node) {
+    if (!node) return;
+    const details = node.details || (node.details = {});
+    const dismissed = details.dismissed_warnings || (details.dismissed_warnings = []);
+    const ignoredSigs = details.ignored_signatures || (details.ignored_signatures = []);
+
+    const warnings = details.audit_warnings || [];
+    warnings.forEach((w) => {
+      if (!dismissed.some(d => d.code === w.code && d.message === w.message)) {
+        dismissed.push({ code: w.code, message: w.message, severity: w.severity || "warning" });
+      }
+      const sig = `${w.code}:${w.message}`;
+      if (!ignoredSigs.includes(sig)) ignoredSigs.push(sig);
+    });
+
+    const errs = details.errors || [];
+    errs.forEach((errCode) => {
+      if (!warnings.some(w => w.code === errCode)) {
+        const msg = `Issue flagged: ${errCode}`;
+        if (!dismissed.some(d => d.code === errCode)) {
+          dismissed.push({ code: errCode, message: msg, severity: "warning" });
+        }
+        const sig = `${errCode}:${msg}`;
+        if (!ignoredSigs.includes(sig)) ignoredSigs.push(sig);
+      }
+    });
+
+    details.audit_warnings = [];
+    details.errors = [];
+    details.ignored_warnings = ignoredSigs;
+
+    updateTreeNodeDOM(node);
+    updateInspectorAuditBox(node);
+    recalculateTreeAuditSummary(state.treeData);
+    populateIssuesTab(state.treeData);
+    showToast(`All warnings cleared for "${node.name || 'node'}"`, "success");
+  }
+
+  function restoreIgnoredWarningsForNode(node) {
+    if (!node) return;
+    const details = node.details || {};
+    const dismissed = details.dismissed_warnings || [];
+    const currentWarnings = details.audit_warnings || [];
+
+    // Restore all previously dismissed warnings back into audit_warnings
+    dismissed.forEach((w) => {
+      if (!currentWarnings.some(cw => cw.code === w.code && cw.message === w.message)) {
+        currentWarnings.push(w);
+      }
+    });
+
+    details.audit_warnings = currentWarnings;
+    details.errors = currentWarnings.map(w => w.code).filter((v, i, a) => a.indexOf(v) === i);
+
+    // Clear dismissed and ignored lists completely
+    details.dismissed_warnings = [];
+    details.ignored_signatures = [];
+    details.ignored_warnings = [];
+
+    // Recheck dynamic node audits so current field values are refreshed
+    recheckNodeAudits(node);
+
+    updateTreeNodeDOM(node);
+    updateInspectorAuditBox(node);
+    recalculateTreeAuditSummary(state.treeData);
+    populateIssuesTab(state.treeData);
+    showToast(`Restored warnings for "${node.name || 'node'}"`, "info");
+  }
+
+  function recalculateTreeAuditSummary(treeRoot) {
+    if (!treeRoot) return;
+    let totalIssues = 0;
+    let itemsAudited = 0;
+    let itemsWithIssues = 0;
+    const issueCounts = {};
+
+    function tally(node) {
+      if (!node) return;
+      const errs = node.details?.errors || [];
+      if (errs.length > 0) {
+        errs.forEach(err => {
+          issueCounts[err] = (issueCounts[err] || 0) + 1;
+          totalIssues++;
+        });
+        if ((node.type || "").toLowerCase() === "item") {
+          itemsWithIssues++;
+        }
+      }
+      if ((node.type || "").toLowerCase() === "item") {
+        itemsAudited++;
+      }
+      if (Array.isArray(node.children)) {
+        node.children.forEach(tally);
+      }
+    }
+
+    tally(treeRoot);
+
+    const rootDetails = treeRoot.details || (treeRoot.details = {});
+    rootDetails.audit_summary = {
+      total_issues: totalIssues,
+      items_audited: itemsAudited,
+      items_with_issues: itemsWithIssues,
+      issue_counts: issueCounts,
+    };
+
+    updateStatsBar(treeRoot);
+  }
+
+  function renderAuditBoxElement(node) {
+    const details = node.details || {};
+    const errors = details.errors || [];
+    const warnings = details.audit_warnings || [];
+    const dismissed = details.dismissed_warnings || [];
+
+    if (errors.length === 0 && dismissed.length === 0) {
+      return null;
+    }
+
+    const auditBox = document.createElement("div");
+    auditBox.className = "inspector-audit-box";
+
+    // Box Header
+    const boxHeader = document.createElement("div");
+    boxHeader.className = "inspector-audit-box-header";
+    boxHeader.innerHTML = `<h4>⚠️ Audit Warnings (${errors.length})</h4>`;
+
+    if (errors.length > 0) {
+      const clearAllBtn = document.createElement("button");
+      clearAllBtn.type = "button";
+      clearAllBtn.className = "btn-clear-node-warnings";
+      clearAllBtn.textContent = "✕ Clear All";
+      clearAllBtn.title = "Clear / ignore all warnings on this node";
+      clearAllBtn.addEventListener("click", () => {
+        clearAllWarningsForNode(node);
+      });
+      boxHeader.appendChild(clearAllBtn);
+    }
+    auditBox.appendChild(boxHeader);
+
+    if (warnings.length > 0) {
+      warnings.forEach((w) => {
+        const sevClass = w.severity === "error" ? "sev-error" : "sev-warning";
+        const item = document.createElement("div");
+        item.className = "audit-warning-item";
+
+        const itemHeader = document.createElement("div");
+        itemHeader.className = "audit-warning-header";
+
+        const titleGroup = document.createElement("div");
+        titleGroup.className = "audit-warning-title-group";
+        titleGroup.innerHTML = `
+          <span class="audit-warning-code">${escapeHtml(w.code)}</span>
+          <span class="audit-warning-sev ${sevClass}">${escapeHtml(w.severity)}</span>
+        `;
+
+        const ignoreBtn = document.createElement("button");
+        ignoreBtn.type = "button";
+        ignoreBtn.className = "btn-dismiss-warning";
+        ignoreBtn.textContent = "✕ Ignore";
+        ignoreBtn.title = "Ignore / Remove this warning";
+        ignoreBtn.addEventListener("click", () => {
+          dismissWarningForNode(node, w.code, w.message);
+        });
+
+        itemHeader.appendChild(titleGroup);
+        itemHeader.appendChild(ignoreBtn);
+
+        const msgDiv = document.createElement("div");
+        msgDiv.className = "audit-warning-msg";
+        msgDiv.textContent = w.message;
+
+        item.appendChild(itemHeader);
+        item.appendChild(msgDiv);
+        auditBox.appendChild(item);
+      });
+    } else if (errors.length > 0) {
+      errors.forEach((errCode) => {
+        const item = document.createElement("div");
+        item.className = "audit-warning-item";
+
+        const itemHeader = document.createElement("div");
+        itemHeader.className = "audit-warning-header";
+
+        const titleGroup = document.createElement("div");
+        titleGroup.className = "audit-warning-title-group";
+        titleGroup.innerHTML = `
+          <span class="audit-warning-code">${escapeHtml(errCode)}</span>
+        `;
+
+        const ignoreBtn = document.createElement("button");
+        ignoreBtn.type = "button";
+        ignoreBtn.className = "btn-dismiss-warning";
+        ignoreBtn.textContent = "✕ Ignore";
+        ignoreBtn.title = "Ignore / Remove this warning";
+        ignoreBtn.addEventListener("click", () => {
+          dismissWarningForNode(node, errCode, "");
+        });
+
+        itemHeader.appendChild(titleGroup);
+        itemHeader.appendChild(ignoreBtn);
+
+        item.appendChild(itemHeader);
+        auditBox.appendChild(item);
+      });
+    }
+
+    // Restore notice if any warnings were ignored on this node
+    if (dismissed.length > 0) {
+      const notice = document.createElement("div");
+      notice.className = "audit-ignored-notice";
+      notice.innerHTML = `<span>✓ ${dismissed.length} warning(s) ignored</span>`;
+
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "btn-restore-warnings";
+      restoreBtn.textContent = "⟲ Restore";
+      restoreBtn.title = "Restore all ignored warnings for this node";
+      restoreBtn.addEventListener("click", () => {
+        restoreIgnoredWarningsForNode(node);
+      });
+
+      notice.appendChild(restoreBtn);
+      auditBox.appendChild(notice);
+    }
+
+    return auditBox;
+  }
+
+  function updateInspectorAuditBox(node) {
+    if (!node || state.selectedNode !== node) return;
+    const existingAuditBox = elements.inspectorContent.querySelector(".inspector-audit-box");
+    const newAuditBox = renderAuditBoxElement(node);
+
+    if (existingAuditBox && newAuditBox) {
+      existingAuditBox.replaceWith(newAuditBox);
+    } else if (existingAuditBox && !newAuditBox) {
+      existingAuditBox.remove();
+    } else if (!existingAuditBox && newAuditBox) {
+      const titleSection = elements.inspectorContent.querySelector(".inspector-title-section");
+      if (titleSection) {
+        titleSection.parentElement.insertBefore(newAuditBox, titleSection);
+      } else {
+        elements.inspectorContent.prepend(newAuditBox);
+      }
+    }
+  }
+
+  function handleNodeFieldEditLive(node) {
+    if (!node) return;
+    // Only update live visual labels during typing - do NOT run audit checks or clear issues while editing
+    const treeNodeEl = (node._runtimeId ? document.getElementById(node._runtimeId) : null)
+      || elements.treeContainer.querySelector(`.tree-node[data-node-id="${node.id}"]`);
+    if (treeNodeEl) {
+      treeNodeEl.dataset.nodeName = (node.name || "").toLowerCase();
+      treeNodeEl.dataset.nodeAlt = (node.alt_name || "").toLowerCase();
+      const targetRow = treeNodeEl.querySelector("summary") || treeNodeEl.querySelector(".tree-leaf");
+      if (targetRow) {
+        let labelEl = targetRow.querySelector(".node-label");
+        if (labelEl) {
+          labelEl.textContent = node.name || "Unnamed";
+          if (node.alt_name && node.alt_name !== node.name) {
+            const altSpan = document.createElement("span");
+            altSpan.className = "node-alt-name";
+            altSpan.textContent = ` (${node.alt_name})`;
+            labelEl.appendChild(altSpan);
+          }
+        }
+      }
+    }
+  }
+
+  function handleNodeFieldCommitted(node) {
+    if (!node) return;
+    // User moved away from the edit field - run test logic and check if errors still occur
+    recheckNodeAudits(node);
+    updateTreeNodeDOM(node);
+    updateInspectorAuditBox(node);
+    recalculateTreeAuditSummary(state.treeData);
+    populateIssuesTab(state.treeData);
+    triggerSaveStatusFlash();
+  }
+
+  const handleNodeFieldChange = handleNodeFieldCommitted;
+
+  // ------------------------------------------------------------------
+  // 2.8. Inspector & Issues Tab Interface
+  // ------------------------------------------------------------------
+
+  function switchInspectorTab(tabName) {
+    const isInspector = (tabName === "inspector");
+    if (elements.tabBtnInspector && elements.tabBtnIssues) {
+      elements.tabBtnInspector.classList.toggle("active", isInspector);
+      elements.tabBtnInspector.setAttribute("aria-selected", isInspector ? "true" : "false");
+      elements.tabBtnIssues.classList.toggle("active", !isInspector);
+      elements.tabBtnIssues.setAttribute("aria-selected", !isInspector ? "true" : "false");
+    }
+    if (elements.tabContentInspector && elements.tabContentIssues) {
+      elements.tabContentInspector.style.display = isInspector ? "flex" : "none";
+      elements.tabContentInspector.classList.toggle("active", isInspector);
+      elements.tabContentIssues.style.display = isInspector ? "none" : "flex";
+      elements.tabContentIssues.classList.toggle("active", !isInspector);
+    }
+    if (!isInspector && elements.issuesSearchInput) {
+      elements.issuesSearchInput.focus();
+    }
+  }
+
+  function populateIssuesTab(rootNode) {
+    state.allIssues = [];
+    if (!rootNode) {
+      renderIssuesList([]);
+      return;
+    }
+
+    function collectNodeIssues(node, pathSegments) {
+      if (!node) return;
+      const details = node.details || {};
+      const errors = details.errors || [];
+      const warnings = details.audit_warnings || [];
+      const currentPath = pathSegments.join(" › ");
+
+      if (warnings.length > 0) {
+        warnings.forEach((w) => {
+          state.allIssues.push({
+            node: node,
+            runtimeId: node._runtimeId,
+            nodeType: node.type || "node",
+            nodeName: node.name || "Unnamed",
+            path: currentPath,
+            code: w.code || "WARNING",
+            message: w.message || "Audit warning",
+            severity: w.severity || "warning",
+          });
+        });
+      } else if (errors.length > 0) {
+        errors.forEach((errCode) => {
+          state.allIssues.push({
+            node: node,
+            runtimeId: node._runtimeId,
+            nodeType: node.type || "node",
+            nodeName: node.name || "Unnamed",
+            path: currentPath,
+            code: errCode,
+            message: `Issue flagged: ${errCode}`,
+            severity: errCode.includes("ERROR") || errCode.includes("MISSING") ? "error" : "warning",
+          });
+        });
+      }
+
+      if (Array.isArray(node.children)) {
+        node.children.forEach((child) => {
+          const nextSegments = node.name ? [...pathSegments, node.name] : [...pathSegments];
+          collectNodeIssues(child, nextSegments);
+        });
+      }
+    }
+
+    if (Array.isArray(rootNode.children)) {
+      rootNode.children.forEach((cat) => {
+        collectNodeIssues(cat, []);
+      });
+    }
+
+    if (elements.inspectorIssuesCount) {
+      elements.inspectorIssuesCount.textContent = state.allIssues.length;
+    }
+
+    if (elements.issuesSearchInput && elements.issuesSearchInput.value.trim()) {
+      filterIssues(elements.issuesSearchInput.value.trim());
+    } else {
+      renderIssuesList(state.allIssues);
+    }
+  }
+
+  function renderIssuesList(issues) {
+    if (!elements.issuesListContainer) return;
+    elements.issuesListContainer.innerHTML = "";
+
+    if (!issues || issues.length === 0) {
+      elements.issuesListContainer.innerHTML = `
+        <div class="empty-inspector">
+          <div class="empty-icon">✅</div>
+          <h3>No Issues Found</h3>
+          <p>All items and modifier groups conform to business logic and grammar rules.</p>
+        </div>
+      `;
+      if (elements.issuesFilterCount) {
+        elements.issuesFilterCount.textContent = "0 issues";
+      }
+      return;
+    }
+
+    if (elements.issuesFilterCount) {
+      elements.issuesFilterCount.textContent = `${issues.length} issue${issues.length === 1 ? '' : 's'}`;
+    }
+
+    const fragment = document.createDocumentFragment();
+    issues.forEach((issue) => {
+      const card = document.createElement("div");
+      card.className = `issue-card ${issue.severity === 'error' ? 'severity-error' : ''}`;
+      card.dataset.runtimeId = issue.runtimeId;
+
+      const header = document.createElement("div");
+      header.className = "issue-card-header";
+
+      const titleGroup = document.createElement("div");
+      titleGroup.className = "issue-card-title-group";
+
+      const typeBadge = document.createElement("span");
+      typeBadge.className = `issue-card-type badge badge-${issue.nodeType}`;
+      typeBadge.textContent = issue.nodeType;
+
+      const title = document.createElement("span");
+      title.className = "issue-card-title";
+      title.textContent = issue.nodeName;
+
+      titleGroup.appendChild(typeBadge);
+      titleGroup.appendChild(title);
+
+      const actions = document.createElement("div");
+      actions.className = "issue-card-actions";
+
+      const sev = document.createElement("span");
+      sev.className = `audit-warning-sev ${issue.severity === 'error' ? 'sev-error' : 'sev-warning'}`;
+      sev.textContent = issue.severity;
+
+      const dismissBtn = document.createElement("button");
+      dismissBtn.type = "button";
+      dismissBtn.className = "btn-issue-dismiss";
+      dismissBtn.textContent = "✕ Dismiss";
+      dismissBtn.title = "Ignore / Dismiss this issue";
+      dismissBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        dismissWarningForNode(issue.node, issue.code, issue.message);
+      });
+
+      actions.appendChild(sev);
+      actions.appendChild(dismissBtn);
+
+      header.appendChild(titleGroup);
+      header.appendChild(actions);
+      card.appendChild(header);
+
+      if (issue.path) {
+        const pathEl = document.createElement("div");
+        pathEl.className = "issue-card-path";
+        pathEl.textContent = `📍 ${issue.path}`;
+        card.appendChild(pathEl);
+      }
+
+      const msg = document.createElement("div");
+      msg.className = "issue-card-msg";
+      msg.textContent = issue.message;
+      card.appendChild(msg);
+
+      const code = document.createElement("div");
+      code.className = "issue-card-code";
+      code.textContent = issue.code;
+      card.appendChild(code);
+
+      card.addEventListener("click", () => {
+        navigateToIssueNode(issue);
+      });
+
+      fragment.appendChild(card);
+    });
+
+    elements.issuesListContainer.appendChild(fragment);
+  }
+
+  function filterIssues(query) {
+    const q = (query || "").trim().toLowerCase();
+    if (!q) {
+      renderIssuesList(state.allIssues);
+      if (elements.issuesFilterCount) {
+        elements.issuesFilterCount.textContent = `${state.allIssues.length} issues`;
+      }
+      return;
+    }
+    const filtered = state.allIssues.filter((iss) => {
+      return (
+        (iss.nodeName && iss.nodeName.toLowerCase().includes(q)) ||
+        (iss.code && iss.code.toLowerCase().includes(q)) ||
+        (iss.message && iss.message.toLowerCase().includes(q)) ||
+        (iss.path && iss.path.toLowerCase().includes(q)) ||
+        (iss.nodeType && iss.nodeType.toLowerCase().includes(q))
+      );
+    });
+    renderIssuesList(filtered);
+    if (elements.issuesFilterCount) {
+      elements.issuesFilterCount.textContent = `${filtered.length} of ${state.allIssues.length}`;
+    }
+  }
+
+  function navigateToIssueNode(issue) {
+    if (!issue || !issue.runtimeId) return;
+
+    if (state.inspectorCollapsed) {
+      toggleInspector(false);
+    }
+
+    const targetElement = document.getElementById(issue.runtimeId);
+    if (targetElement) {
+      // Expand all parent <details> in tree
+      let parent = targetElement.parentElement;
+      while (parent && parent !== elements.treeContainer) {
+        if (parent.tagName === "DETAILS") {
+          parent.open = true;
+        }
+        parent = parent.parentElement;
+      }
+
+      // Smooth scroll to the node
+      targetElement.scrollIntoView({ behavior: "smooth", block: "center" });
+
+      // Highlight & select node
+      const clickable = targetElement.querySelector(".tree-leaf") || targetElement.querySelector("summary") || targetElement;
+      selectNode(issue.node, clickable);
+
+      // Switch to Node Inspector tab for immediate inspection/editing
+      switchInspectorTab("inspector");
+      showToast(`Navigated to "${issue.nodeName}"`, "info");
+    }
+  }
+
+  // ------------------------------------------------------------------
   // 3. Tree Rendering Engine
   // ------------------------------------------------------------------
 
+  let runtimeIdCounter = 0;
+
   function renderTree(rootNode, defaultOpen = true) {
     if (!elements.treeContainer) return;
+    runtimeIdCounter = 0;
     autoDetectPricingMode(rootNode);
     elements.treeContainer.innerHTML = "";
     if (!rootNode || !rootNode.children || rootNode.children.length === 0) {
       showEmptyState("The selected POS export does not contain any categories.");
+      populateIssuesTab(null);
       return;
     }
 
@@ -1056,6 +1955,9 @@
         if (idx < 3) catDetails.open = true; // Open first 3 categories
       });
     }
+
+    // Populate Issues Tab with all issues across the tree
+    populateIssuesTab(rootNode);
   }
 
   function createPricePill(node) {
@@ -1278,7 +2180,8 @@
 
   function updateTreeNodeDOM(node) {
     if (!node || !node.id) return;
-    const treeNodeEl = elements.treeContainer.querySelector(`.tree-node[data-node-id="${node.id}"]`);
+    const treeNodeEl = (node._runtimeId ? document.getElementById(node._runtimeId) : null)
+      || elements.treeContainer.querySelector(`.tree-node[data-node-id="${node.id}"]`);
     if (!treeNodeEl) return;
 
     treeNodeEl.dataset.nodeName = (node.name || "").toLowerCase();
@@ -1332,6 +2235,23 @@
       oldExp.replaceWith(newExp);
     } else {
       targetRow.appendChild(newExp);
+    }
+
+    // 5. Update audit issues pill
+    const oldAuditPill = targetRow.querySelector(".node-audit-pill");
+    const errors = node.details?.errors || [];
+    if (errors.length > 0) {
+      const newAuditPill = document.createElement("span");
+      newAuditPill.className = "node-audit-pill";
+      newAuditPill.innerHTML = `⚠️ ${errors.length}`;
+      newAuditPill.title = `Audit issues: ${errors.join(", ")}`;
+      if (oldAuditPill) {
+        oldAuditPill.replaceWith(newAuditPill);
+      } else {
+        targetRow.appendChild(newAuditPill);
+      }
+    } else if (oldAuditPill) {
+      oldAuditPill.remove();
     }
   }
 
@@ -1446,9 +2366,12 @@
 
   function createTreeNodeElement(node, tierType, parentContext = {}) {
     const hasChildren = node.children && node.children.length > 0;
+    const runtimeId = "treenode-" + (++runtimeIdCounter);
+    node._runtimeId = runtimeId;
     const wrapper = document.createElement("div");
+    wrapper.id = runtimeId;
     wrapper.className = "tree-node";
-    wrapper.dataset.nodeId = node.id;
+    wrapper.dataset.nodeId = node.id || runtimeId;
     wrapper.dataset.nodeType = node.type || tierType;
     wrapper.dataset.nodeName = (node.name || "").toLowerCase();
     wrapper.dataset.nodeAlt = (node.alt_name || "").toLowerCase();
@@ -1504,15 +2427,6 @@
       // Printer pills for Items (if any configured)
       if (printerPill) {
         summary.appendChild(printerPill);
-      }
-
-      // Korean Language Indicator Pill
-      if (node.details && node.details.has_korean) {
-        const krPill = document.createElement("span");
-        krPill.className = "node-kr-pill";
-        krPill.textContent = "KR";
-        krPill.title = "Korean language detected";
-        summary.appendChild(krPill);
       }
 
       // Audit Issues Pill
@@ -1607,15 +2521,6 @@
         leaf.appendChild(printerPill);
       }
 
-      // Korean Language Indicator Pill
-      if (node.details && node.details.has_korean) {
-        const krPill = document.createElement("span");
-        krPill.className = "node-kr-pill";
-        krPill.textContent = "KR";
-        krPill.title = "Korean language detected";
-        leaf.appendChild(krPill);
-      }
-
       // Audit Issues Pill
       if (node.details && Array.isArray(node.details.errors) && node.details.errors.length > 0) {
         const auditPill = document.createElement("span");
@@ -1688,6 +2593,12 @@
 
     element.classList.add("selected");
     renderInspector(node);
+
+    // Switch focus to Node Inspector tab rather than Issues
+    if (state.inspectorCollapsed) {
+      toggleInspector(false);
+    }
+    switchInspectorTab("inspector");
   }
 
   function renderInspector(node) {
@@ -1699,41 +2610,9 @@
     const card = document.createElement("div");
     card.className = "inspector-card";
 
-    // 0. Audit & Integrity Diagnostics Section (if any errors present)
-    const errors = details.errors || [];
-    const warnings = details.audit_warnings || [];
-
-    if (errors.length > 0) {
-      const auditBox = document.createElement("div");
-      auditBox.className = "inspector-audit-box";
-      auditBox.innerHTML = `<h4>⚠️ Audit Warnings (${errors.length})</h4>`;
-
-      if (warnings.length > 0) {
-        warnings.forEach((w) => {
-          const sevClass = w.severity === "error" ? "sev-error" : "sev-warning";
-          const item = document.createElement("div");
-          item.className = "audit-warning-item";
-          item.innerHTML = `
-            <div class="audit-warning-header">
-              <span class="audit-warning-code">${escapeHtml(w.code)}</span>
-              <span class="audit-warning-sev ${sevClass}">${escapeHtml(w.severity)}</span>
-            </div>
-            <div class="audit-warning-msg">${escapeHtml(w.message)}</div>
-          `;
-          auditBox.appendChild(item);
-        });
-      } else {
-        errors.forEach((errCode) => {
-          const item = document.createElement("div");
-          item.className = "audit-warning-item";
-          item.innerHTML = `
-            <div class="audit-warning-header">
-              <span class="audit-warning-code">${escapeHtml(errCode)}</span>
-            </div>
-          `;
-          auditBox.appendChild(item);
-        });
-      }
+    // 0. Audit & Integrity Diagnostics Section
+    const auditBox = renderAuditBoxElement(node);
+    if (auditBox) {
       card.appendChild(auditBox);
     }
 
@@ -1770,13 +2649,7 @@
       const alt = document.createElement("div");
       alt.className = "inspector-alt-name";
       alt.id = "inspector-alt-name-display";
-      alt.textContent = `🇰🇷 Korean: ${node.alt_name}`;
-      titleSection.appendChild(alt);
-    } else if (details.has_korean) {
-      const alt = document.createElement("div");
-      alt.className = "inspector-alt-name";
-      alt.id = "inspector-alt-name-display";
-      alt.textContent = `🇰🇷 Contains Korean characters (UTF-8 preserved)`;
+      alt.textContent = `Alt Name: ${node.alt_name}`;
       titleSection.appendChild(alt);
     }
 
@@ -1823,8 +2696,7 @@
         `;
         inputEl.addEventListener("change", (e) => {
           details[field.key] = (e.target.value === "true");
-          triggerSaveStatusFlash();
-          updateTreeNodeDOM(node);
+          handleNodeFieldCommitted(node);
         });
       } else if (field.type === "currency" || field.type === "number") {
         inputEl = document.createElement("input");
@@ -1842,15 +2714,34 @@
           inputEl.placeholder = field.placeholder || "0";
         }
 
+        let isFieldEdited = false;
         inputEl.addEventListener("input", (e) => {
+          isFieldEdited = true;
           const numVal = e.target.value === "" ? 0 : (parseFloat(e.target.value) || 0);
           if (field.key === "price" && node.type === "item") {
             details.base_price = numVal;
           } else {
             details[field.key] = field.type === "number" && e.target.value === "" ? null : numVal;
           }
-          triggerSaveStatusFlash();
-          updateTreeNodeDOM(node);
+          handleNodeFieldEditLive(node);
+        });
+
+        inputEl.addEventListener("blur", () => {
+          if (isFieldEdited) {
+            isFieldEdited = false;
+            handleNodeFieldCommitted(node);
+          }
+        });
+
+        inputEl.addEventListener("change", () => {
+          isFieldEdited = false;
+          handleNodeFieldCommitted(node);
+        });
+
+        inputEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            inputEl.blur();
+          }
         });
       } else {
         // Text field (e.g. Name, Alt Name, SKU, Printers, Menu Name)
@@ -1858,41 +2749,60 @@
         inputEl.type = "text";
         inputEl.className = "inspector-field-input";
 
+        let isFieldEdited = false;
         if (field.key === "name") {
           inputEl.value = node.name || "";
           inputEl.addEventListener("input", (e) => {
+            isFieldEdited = true;
             node.name = e.target.value;
             title.textContent = node.name || "Unnamed";
-            triggerSaveStatusFlash();
-            updateTreeNodeDOM(node);
+            handleNodeFieldEditLive(node);
           });
         } else if (field.key === "alt_name") {
           inputEl.value = node.alt_name || "";
           inputEl.addEventListener("input", (e) => {
+            isFieldEdited = true;
             node.alt_name = e.target.value || null;
             const altDisplay = document.getElementById("inspector-alt-name-display");
             if (altDisplay) {
-              altDisplay.textContent = node.alt_name ? `🇰🇷 Korean: ${node.alt_name}` : "";
+              altDisplay.textContent = node.alt_name ? `Alt Name: ${node.alt_name}` : "";
             }
-            triggerSaveStatusFlash();
-            updateTreeNodeDOM(node);
+            handleNodeFieldEditLive(node);
           });
         } else if (field.key === "printers") {
           inputEl.value = Array.isArray(details.printers) ? details.printers.join(", ") : "";
           inputEl.placeholder = field.placeholder || "e.g. KDS, Kitchen";
           inputEl.addEventListener("input", (e) => {
+            isFieldEdited = true;
             details.printers = e.target.value.split(",").map(s => s.trim()).filter(Boolean);
-            triggerSaveStatusFlash();
-            updateTreeNodeDOM(node);
+            handleNodeFieldEditLive(node);
           });
         } else {
           inputEl.value = details[field.key] || "";
           inputEl.addEventListener("input", (e) => {
+            isFieldEdited = true;
             details[field.key] = e.target.value || null;
-            triggerSaveStatusFlash();
-            updateTreeNodeDOM(node);
+            handleNodeFieldEditLive(node);
           });
         }
+
+        inputEl.addEventListener("blur", () => {
+          if (isFieldEdited) {
+            isFieldEdited = false;
+            handleNodeFieldCommitted(node);
+          }
+        });
+
+        inputEl.addEventListener("change", () => {
+          isFieldEdited = false;
+          handleNodeFieldCommitted(node);
+        });
+
+        inputEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            inputEl.blur();
+          }
+        });
       }
 
       excelGrid.appendChild(createFieldEl(field.label, inputEl));
@@ -2027,10 +2937,6 @@
       const issueCount = auditSummary.total_issues ?? 0;
       elements.statAudit.textContent = issueCount > 0 ? `⚠️ ${issueCount} Issues` : "✅ 0 Issues";
       elements.statAudit.style.color = issueCount > 0 ? "#dc2626" : "#059669";
-    }
-
-    if (elements.statKr) {
-      elements.statKr.textContent = auditSummary.korean_nodes_count ?? 0;
     }
   }
 

@@ -222,6 +222,63 @@ def run():
     actual_cols = [ws_api.cell(row=1, column=i).value for i in range(1, 7)]
     results.append(check("Price Sheet headers match required 6 columns", actual_cols == expected_cols))
 
+    # ── 8. Static Assets & Client-Side JavaScript Integrity ───────────
+    print("\n-- Client Static Assets & JavaScript Syntax Verification --")
+    res_js = client.get("/static/js/tree.js")
+    results.append(check("GET /static/js/tree.js returns 200 OK", res_js.status_code == 200, f"got {res_js.status_code}"))
+    results.append(check("tree.js content-length > 5000 bytes", len(res_js.data) > 5000, f"got {len(res_js.data)} bytes"))
+
+    res_css = client.get("/static/css/styles.css")
+    results.append(check("GET /static/css/styles.css returns 200 OK", res_css.status_code == 200, f"got {res_css.status_code}"))
+
+    # Node.js Syntax & Logic Verification
+    import subprocess
+    proc_check = subprocess.run(["node", "--check", "app/static/js/tree.js"], capture_output=True, text=True)
+    results.append(check("tree.js passes Node.js syntax check (no SyntaxError)", proc_check.returncode == 0, proc_check.stderr.strip()))
+
+    # Run in-depth node execution test
+    node_test_code = """
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync('app/static/js/tree.js', 'utf8');
+const startIdx = code.indexOf('function auditTextGrammar(');
+const endIdx = code.indexOf('function selectNode(');
+const subCode = code.slice(startIdx, endIdx);
+const sandbox = {
+  state: { currentSystem: 'clover', treeData: { details: {} }, selectedNode: null },
+  elements: { treeContainer: { querySelector: () => null }, inspectorContent: { querySelector: () => null } },
+  escapeHtml: (s) => s,
+  updateTreeNodeDOM: () => {},
+  updateInspectorAuditBox: () => {},
+  updateStatsBar: () => {},
+  populateIssuesTab: () => {},
+  showToast: () => {},
+  console: console,
+};
+vm.createContext(sandbox);
+vm.runInContext(subCode + '\\nglobalThis.exported = { auditTextGrammar, recheckNodeAudits, dismissWarningForNode, restoreIgnoredWarningsForNode };', sandbox);
+const { auditTextGrammar, recheckNodeAudits, dismissWarningForNode, restoreIgnoredWarningsForNode } = sandbox.exported;
+let warnings = [];
+auditTextGrammar('Name', 'asdfghjk', (c, m) => warnings.push({c, m}));
+if (!warnings.some(w => w.c === 'GRAMMAR_OR_SPELLING_WARNING')) process.exit(1);
+const node = { id: 't1', type: 'item', name: '김치찌게', details: { printers: ['Kitchen'] } };
+recheckNodeAudits(node);
+if (node.details.audit_warnings.length !== 1) process.exit(2);
+dismissWarningForNode(node, node.details.audit_warnings[0].code, node.details.audit_warnings[0].message);
+if (node.details.dismissed_warnings.length !== 1 || node.details.audit_warnings.length !== 0) process.exit(3);
+restoreIgnoredWarningsForNode(node);
+if (node.details.audit_warnings.length !== 1 || node.details.dismissed_warnings.length !== 0) process.exit(4);
+node.name = '김치찌개';
+recheckNodeAudits(node);
+if (node.details.audit_warnings.length !== 0) process.exit(5);
+node.name = 'asdfghjk';
+recheckNodeAudits(node);
+if (node.details.audit_warnings.length < 1) process.exit(6);
+process.exit(0);
+"""
+    proc_test = subprocess.run(["node", "-e", node_test_code], capture_output=True, text=True)
+    results.append(check("tree.js audit logic (grammar, dismiss, restore, live recheck) passes in Node", proc_test.returncode == 0, proc_test.stderr.strip()))
+
     # ── Summary ──────────────────────────────────────────────────────
     passed = sum(results)
     total = len(results)

@@ -213,10 +213,44 @@ CLOVER_INSTRUCTIONS_ROWS = [
 ]
 
 
+def compute_card_price(
+    raw_p: float,
+    cash_discount_pct: float = 4.0,
+    mode: str = "multiply",
+    is_clover: bool = True,
+) -> float:
+    """
+    Calculate card price from base price using POS vendor dual pricing convention.
+    """
+    if raw_p <= 0:
+        return 0.0
+    pct = float(cash_discount_pct) if cash_discount_pct is not None else 4.0
+    m = (mode or "multiply").strip().lower()
+
+    if is_clover:
+        # Clover Margin Formula: Card = Original / (1 - percentage)
+        margin_factor = 1.0 - (pct / 100.0)
+        if m == "divide":
+            card = round(raw_p, 2)
+        else:
+            card = round(raw_p / margin_factor, 2) if margin_factor > 0 else round(raw_p, 2)
+    else:
+        # KwickPOS Markup: Card = Original * (1 + percentage)
+        markup_factor = 1.0 + (pct / 100.0)
+        if m == "divide":
+            card = round(raw_p, 2)
+        else:
+            card = round(raw_p * markup_factor, 2)
+    return card
+
+
 def export_to_clover_excel(
     data_or_tree: dict[str, Any],
     output_path: str,
     template_path: str | None = None,
+    price_basis: str = "original",
+    cash_discount_pct: float = 4.0,
+    cash_discount_mode: str = "multiply",
 ) -> str:
     """
     Export menu data or a 4-tier tree to an authentic Clover POS Excel export workbook (.xlsx).
@@ -315,12 +349,21 @@ def export_to_clover_excel(
             mod_rows.append([mg_id, mg_name, popup, None, None, req_val, max_val])
         else:
             for idx, choice in enumerate(choices):
+                try:
+                    raw_ch_p = float(choice.get("price", 0.0))
+                except (ValueError, TypeError):
+                    raw_ch_p = 0.0
+                if price_basis == "card" and raw_ch_p > 0:
+                    ch_p = compute_card_price(raw_ch_p, cash_discount_pct, cash_discount_mode, is_clover=True)
+                else:
+                    ch_p = raw_ch_p
+
                 mod_rows.append([
                     mg_id if idx == 0 else None,
                     mg_name if idx == 0 else None,
                     popup if idx == 0 else None,
                     choice.get("name"),
-                    float(choice.get("price", 0.0)),
+                    ch_p,
                     req_val if idx == 0 else None,
                     max_val if idx == 0 else None,
                 ])
@@ -351,7 +394,11 @@ def export_to_clover_excel(
             cost_val: Any = ""
         else:
             try:
-                price_val = float(item.get("base_price", 0.0))
+                raw_item_p = float(item.get("base_price", 0.0))
+                if price_basis == "card" and raw_item_p > 0:
+                    price_val = compute_card_price(raw_item_p, cash_discount_pct, cash_discount_mode, is_clover=True)
+                else:
+                    price_val = raw_item_p
             except (ValueError, TypeError):
                 price_val = 0.0
 
@@ -534,6 +581,9 @@ def export_to_kwickpos_excel(
     data_or_tree: dict[str, Any],
     output_path: str,
     template_path: str | None = None,
+    price_basis: str = "original",
+    cash_discount_pct: float = 4.0,
+    cash_discount_mode: str = "multiply",
 ) -> str:
     """
     Export menu data or a 4-tier tree to an authentic KwickPOS Excel export workbook (.xlsx).
@@ -591,7 +641,11 @@ def export_to_kwickpos_excel(
 
         # Price formatting matching KwickPOS standard ('0.00', '18.20', etc.)
         try:
-            base_p = float(item.get("base_price", 0.0))
+            raw_base_p = float(item.get("base_price", 0.0))
+            if price_basis == "card" and raw_base_p > 0:
+                base_p = compute_card_price(raw_base_p, cash_discount_pct, cash_discount_mode, is_clover=False)
+            else:
+                base_p = raw_base_p
             price_val = f"{base_p:.2f}"
         except (ValueError, TypeError):
             price_val = "0.00"
@@ -647,7 +701,11 @@ def export_to_kwickpos_excel(
 
         for choice in mg.get("modifiers", []):
             try:
-                ch_p = float(choice.get("price", 0.0))
+                raw_ch_p = float(choice.get("price", 0.0))
+                if price_basis == "card" and raw_ch_p > 0:
+                    ch_p = compute_card_price(raw_ch_p, cash_discount_pct, cash_discount_mode, is_clover=False)
+                else:
+                    ch_p = raw_ch_p
             except (ValueError, TypeError):
                 ch_p = 0.0
 
@@ -1025,6 +1083,7 @@ def export_tree_to_excel(
     cash_discount_pct: float = 4.0,
     mode: str = "multiply",
     export_type: str = "pos_import",
+    price_basis: str = "original",
 ) -> str:
     """
     Main dispatch entry point: exports menu tree to either Clover, KwickPOS,
@@ -1046,6 +1105,8 @@ def export_tree_to_excel(
         'multiply' or 'divide' (default 'multiply').
     export_type : str, optional
         'pos_import' or 'price_sheet' (default 'pos_import').
+    price_basis : str, optional
+        'original' (standard base/cash price) or 'card' (projected dual-pricing card price).
 
     Returns
     -------
@@ -1065,6 +1126,20 @@ def export_tree_to_excel(
         )
 
     if "kwick" in v:
-        return export_to_kwickpos_excel(tree_or_dict, output_path, template_path=template_path)
+        return export_to_kwickpos_excel(
+            tree_or_dict,
+            output_path,
+            template_path=template_path,
+            price_basis=price_basis,
+            cash_discount_pct=cash_discount_pct,
+            cash_discount_mode=mode,
+        )
     else:
-        return export_to_clover_excel(tree_or_dict, output_path, template_path=template_path)
+        return export_to_clover_excel(
+            tree_or_dict,
+            output_path,
+            template_path=template_path,
+            price_basis=price_basis,
+            cash_discount_pct=cash_discount_pct,
+            cash_discount_mode=mode,
+        )

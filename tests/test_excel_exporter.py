@@ -334,6 +334,119 @@ def run() -> bool:
                 break
         all_passed &= _test("KwickPOS price sheet uses simple markup formula [Orig = Card / (1 + pct)]", kwick_markup_checked)
 
+        # -------------------------------------------------------------
+        # Part 4: POS Export with price_basis ("original" vs "card")
+        # -------------------------------------------------------------
+        print("\n-- Part 4: POS Export Pricing Options (Original vs Card Price) --")
+
+        # 1. Clover Card Price Export
+        clover_card_path = os.path.join(tmp_dir, "clover_card_export.xlsx")
+        export_tree_to_excel(
+            clover_tree,
+            clover_card_path,
+            vendor="clover",
+            price_basis="card",
+            cash_discount_pct=4.0,
+            mode="multiply",
+        )
+        all_passed &= _test("Clover exports with price_basis='card'", os.path.exists(clover_card_path))
+        wb_clover_card = openpyxl.load_workbook(clover_card_path)
+        ws_clover_items = wb_clover_card["Items"]
+        ws_clover_mods = wb_clover_card["Modifier Groups"]
+
+        # Verify an item with base price > 0 has card price = orig / 0.96
+        sample_item = next(it for it in clover_tree["children"][0]["children"] if it.get("details", {}).get("base_price", 0) > 0)
+        orig_item_price = sample_item["details"]["base_price"]
+        expected_item_card = round(orig_item_price / 0.96, 2)
+
+        found_item_card = False
+        for r in range(2, ws_clover_items.max_row + 1):
+            if ws_clover_items.cell(row=r, column=2).value == sample_item["name"]:
+                card_val = ws_clover_items.cell(row=r, column=5).value
+                if card_val == expected_item_card:
+                    found_item_card = True
+                break
+        all_passed &= _test(f"Clover item '{sample_item['name']}' exported with Card price (${expected_item_card:.2f} vs ${orig_item_price:.2f})", found_item_card)
+
+        # Verify a modifier with price > 0 has card price = orig / 0.96
+        sample_mod = None
+        for cat in clover_tree["children"]:
+            for it in cat["children"]:
+                for mg in it.get("children", []):
+                    for m in mg.get("children", []):
+                        if m.get("details", {}).get("price", 0) > 0:
+                            sample_mod = m
+                            break
+                    if sample_mod: break
+                if sample_mod: break
+            if sample_mod: break
+
+        if sample_mod:
+            orig_mod_price = sample_mod["details"]["price"]
+            expected_mod_card = round(orig_mod_price / 0.96, 2)
+            found_mod_card = False
+            for r in range(2, ws_clover_mods.max_row + 1):
+                if ws_clover_mods.cell(row=r, column=4).value == sample_mod["name"]:
+                    mod_p_val = ws_clover_mods.cell(row=r, column=5).value
+                    if mod_p_val == expected_mod_card:
+                        found_mod_card = True
+                    break
+            all_passed &= _test(f"Clover modifier '{sample_mod['name']}' exported with Card price (${expected_mod_card:.2f} vs ${orig_mod_price:.2f})", found_mod_card)
+
+        # 2. KwickPOS Card Price Export
+        kwick_card_path = os.path.join(tmp_dir, "kwick_card_export.xlsx")
+        export_tree_to_excel(
+            kwick_tree,
+            kwick_card_path,
+            vendor="kwickpos",
+            price_basis="card",
+            cash_discount_pct=4.0,
+            mode="multiply",
+        )
+        all_passed &= _test("KwickPOS exports with price_basis='card'", os.path.exists(kwick_card_path))
+        wb_kwick_card = openpyxl.load_workbook(kwick_card_path)
+        ws_kwick_items = wb_kwick_card["Items"]
+        ws_kwick_mods = wb_kwick_card["Global Modifiers"]
+
+        # KwickPOS uses markup formula: Card = Orig * 1.04
+        sample_kwick_item = next(it for it in kwick_tree["children"][0]["children"] if it.get("details", {}).get("base_price", 0) > 0)
+        orig_kwick_item_p = sample_kwick_item["details"]["base_price"]
+        expected_kwick_item_card = f"{round(orig_kwick_item_p * 1.04, 2):.2f}"
+
+        found_kwick_item_card = False
+        for r in range(2, ws_kwick_items.max_row + 1):
+            if ws_kwick_items.cell(row=r, column=3).value == sample_kwick_item["name"]:
+                card_str = str(ws_kwick_items.cell(row=r, column=7).value)
+                if card_str == expected_kwick_item_card:
+                    found_kwick_item_card = True
+                break
+        all_passed &= _test(f"KwickPOS item '{sample_kwick_item['name']}' exported with Card price (${expected_kwick_item_card} vs ${orig_kwick_item_p:.2f})", found_kwick_item_card)
+
+        # Verify a KwickPOS modifier with price > 0 has card price = orig * 1.04
+        sample_kwick_mod = None
+        for cat in kwick_tree["children"]:
+            for it in cat["children"]:
+                for mg in it.get("children", []):
+                    for m in mg.get("children", []):
+                        if m.get("details", {}).get("price", 0) > 0:
+                            sample_kwick_mod = m
+                            break
+                    if sample_kwick_mod: break
+                if sample_kwick_mod: break
+            if sample_kwick_mod: break
+
+        if sample_kwick_mod:
+            orig_kwick_mod_p = sample_kwick_mod["details"]["price"]
+            expected_kwick_mod_card = round(orig_kwick_mod_p * 1.04, 2)
+            found_kwick_mod_card = False
+            for r in range(2, ws_kwick_mods.max_row + 1):
+                if ws_kwick_mods.cell(row=r, column=7).value == sample_kwick_mod["name"]:
+                    kmod_p_val = float(ws_kwick_mods.cell(row=r, column=9).value)
+                    if kmod_p_val == expected_kwick_mod_card:
+                        found_kwick_mod_card = True
+                    break
+            all_passed &= _test(f"KwickPOS modifier '{sample_kwick_mod['name']}' exported with Card price (${expected_kwick_mod_card:.2f} vs ${orig_kwick_mod_p:.2f})", found_kwick_mod_card)
+
     print("\n" + "=" * 60)
     print(f"  EXCEL EXPORTER SUITE: {'ALL PASSED' if all_passed else 'FAILED'}")
     print("=" * 60)

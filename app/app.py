@@ -383,6 +383,9 @@ def export_excel():
         cash_discount_pct = 4.0
 
     cash_discount_mode = (req_data.get("cash_discount_mode") or req_data.get("mode") or "multiply").lower().strip()
+    price_basis = (req_data.get("price_basis") or "original").lower().strip()
+    if price_basis not in ("original", "card"):
+        price_basis = "original"
 
     is_price_sheet = (
         export_type in ("price_sheet", "dual_pricing", "cash_discount", "prices")
@@ -460,7 +463,14 @@ def export_excel():
                 export_type="price_sheet",
             )
         else:
-            export_tree_to_excel(tree_data, server_file_path, vendor=target_format)
+            export_tree_to_excel(
+                tree_data,
+                server_file_path,
+                vendor=target_format,
+                price_basis=price_basis,
+                cash_discount_pct=cash_discount_pct,
+                mode=cash_discount_mode,
+            )
 
         return send_file(
             server_file_path,

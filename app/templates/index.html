@@ -223,8 +223,6 @@
 
         <div class="stat-pill" id="stat-audit-pill"><strong id="stat-audit">0</strong></div>
 
-        <div class="stat-pill" id="stat-kr-pill"><span class="stat-label">🇰🇷</span> <strong id="stat-kr">0</strong></div>
-
         <div class="stat-pill stat-cash-discount-pill" id="stat-cash-discount-pill" style="display: none;">
 
           <span class="stat-label">Orig:</span> <strong id="stat-cash-discount-val">÷1.04</strong>
@@ -301,42 +299,52 @@
 
 
 
-      <!-- Right Pane: Node Details Inspector -->
-
+      <!-- Right Pane: Node Details Inspector & Issues -->
       <section class="pane inspector-pane" id="inspector-pane">
-
-        <div class="pane-header">
-
-          <div class="pane-header-title-group">
-
-            <h2>Node Inspector</h2>
-
-            <span class="pane-subtitle" id="inspector-node-type">No selection</span>
-
+        <div class="pane-header pane-header-tabs">
+          <div class="inspector-tabs-nav" role="tablist">
+            <button id="tab-btn-inspector" class="inspector-tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="tab-content-inspector">
+              📋 Node Inspector
+            </button>
+            <button id="tab-btn-issues" class="inspector-tab-btn" type="button" role="tab" aria-selected="false" aria-controls="tab-content-issues">
+              ⚠️ Issues (<span id="inspector-issues-count">0</span>)
+            </button>
           </div>
-
           <button id="btn-collapse-inspector" class="btn btn-ghost btn-sm btn-collapse-inspector" title="Collapse Inspector to view wide menu details">
-
             ◀ Collapse
-
           </button>
-
         </div>
 
-        <div class="inspector-viewport" id="inspector-content">
-
-          <div class="empty-inspector">
-
-            <div class="empty-icon">📋</div>
-
-            <h3>Select an Item to Inspect</h3>
-
-            <p>Click on any Category, Item, Modifier Group, or Choice in the menu tree to view its pricing, routing, and configuration.</p>
-
+        <!-- Tab 1: Node Inspector Content -->
+        <div class="inspector-tab-panel active" id="tab-content-inspector" role="tabpanel">
+          <div class="inspector-subhead" id="inspector-subhead">
+            <span class="pane-subtitle" id="inspector-node-type">No selection</span>
           </div>
-
+          <div class="inspector-viewport" id="inspector-content">
+            <div class="empty-inspector">
+              <div class="empty-icon">📋</div>
+              <h3>Select an Item to Inspect</h3>
+              <p>Click on any Category, Item, Modifier Group, or Choice in the menu tree to view its pricing, routing, and configuration.</p>
+            </div>
+          </div>
         </div>
 
+        <!-- Tab 2: Issues List Content -->
+        <div class="inspector-tab-panel" id="tab-content-issues" role="tabpanel" style="display: none;">
+          <div class="issues-filter-bar">
+            <input type="text" id="issues-search-input" class="form-input form-input-sm" placeholder="Search issues (e.g. grammar, printer, name)..." spellcheck="false" autocomplete="off">
+            <div class="issues-filter-stats">
+              <span id="issues-filter-count">0 issues</span>
+            </div>
+          </div>
+          <div class="inspector-viewport issues-viewport" id="issues-list-container">
+            <div class="empty-inspector">
+              <div class="empty-icon">✅</div>
+              <h3>No Issues Found</h3>
+              <p>All items and modifier groups conform to business logic and grammar rules.</p>
+            </div>
+          </div>
+        </div>
       </section>
 
     </main>
@@ -458,21 +466,34 @@
             </label>
 
             <label class="format-card" id="format-card-kwickpos">
-
               <input type="radio" name="export-format" value="kwickpos" id="format-radio-kwickpos">
-
               <div class="format-card-content">
-
                 <div class="format-name">⚡ KwickPOS</div>
-
                 <div class="format-desc">Bilingual UTF-8 Korean/English: Category, Items, Global Modifiers</div>
-
               </div>
-
             </label>
-
           </div>
+        </div>
 
+        <!-- Price Basis Selection for POS Export -->
+        <div class="form-group" id="group-pos-price-basis">
+          <label class="form-label">Export Pricing Basis:</label>
+          <div class="price-basis-toggle-group">
+            <label class="price-basis-card" id="price-basis-card-orig">
+              <input type="radio" name="export-price-basis" value="original" checked>
+              <div class="price-basis-content">
+                <div class="basis-title">💵 Original Price</div>
+                <div class="basis-desc">Standard Base / Cash Menu Price</div>
+              </div>
+            </label>
+            <label class="price-basis-card" id="price-basis-card-card">
+              <input type="radio" name="export-price-basis" value="card">
+              <div class="price-basis-content">
+                <div class="basis-title">💳 Card Price</div>
+                <div class="basis-desc">Dual Pricing / Non-Cash Adjusted (+%)</div>
+              </div>
+            </label>
+          </div>
         </div>
 
 
