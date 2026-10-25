@@ -334,6 +334,28 @@ def run() -> bool:
                 break
         all_passed &= _test("KwickPOS price sheet uses simple markup formula [Orig = Card / (1 + pct)]", kwick_markup_checked)
 
+        # Verify explicit vendor='kwickpos' applies KwickPOS markup even to a Clover source tree
+        kwick_from_clover_path = os.path.join(tmp_dir, "kwick_price_sheet_from_clover.xlsx")
+        export_tree_to_excel(
+            clover_tree,
+            kwick_from_clover_path,
+            export_type="price_sheet",
+            vendor="kwickpos",
+            cash_discount_pct=4.0,
+            mode="multiply",
+        )
+        wb_kc = openpyxl.load_workbook(kwick_from_clover_path)
+        ws_kc = wb_kc["Price Sheet"]
+        kwick_explicit_vendor_checked = False
+        for r_idx in range(2, ws_kc.max_row + 1):
+            o_val = ws_kc.cell(row=r_idx, column=5).value
+            c_val = ws_kc.cell(row=r_idx, column=6).value
+            if isinstance(o_val, (int, float)) and o_val > 0:
+                expected_kwick_card = round(o_val * 1.04, 2)
+                kwick_explicit_vendor_checked = (c_val == expected_kwick_card)
+                break
+        all_passed &= _test("Explicit vendor='kwickpos' applies KwickPOS markup [Card = Orig * 1.04] to price sheet", kwick_explicit_vendor_checked)
+
         # -------------------------------------------------------------
         # Part 4: POS Export with price_basis ("original" vs "card")
         # -------------------------------------------------------------

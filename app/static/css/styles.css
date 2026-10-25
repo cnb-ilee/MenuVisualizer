@@ -7093,6 +7093,67 @@ mark {
   border-radius: 4px;
 }
 
+/* Dynamic POS Formula Banner in Export Modal */
+.export-formula-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-left: 3.5px solid #059669;
+  border-radius: 6px;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.export-formula-banner.kwickpos-theme {
+  border-left-color: #f59e0b;
+}
+
+.formula-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.formula-pos-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.export-formula-banner.kwickpos-theme .formula-pos-badge {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.formula-example {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.formula-equation {
+  font-size: 0.8rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #1e293b;
+}
+
+.formula-equation strong {
+  color: #059669;
+}
+
+.export-formula-banner.kwickpos-theme .formula-equation strong {
+  color: #d97706;
+}
+
 /* ==========================================================================
    Inspector Tabbed Interface & Issues Navigation (Usability Upgrades)
    ========================================================================== */
@@ -7303,12 +7364,12 @@ mark {
   display: flex;
   align-items: center;
   gap: 0.65rem;
-  padding: 0.65rem 0.85rem;
+  padding: 0.75rem 0.95rem;
   background: #ffffff;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border: 1.5px solid var(--border-color, #e2e8f0);
+  border-radius: 8px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 0.15s ease-in-out;
 }
 
 .price-basis-card:hover {
@@ -7316,12 +7377,20 @@ mark {
   border-color: #94a3b8;
 }
 
-.price-basis-card input[type="radio"]:checked + .price-basis-content {
-  color: var(--primary-color, #2563eb);
+.price-basis-card.active,
+.price-basis-card:has(input[type="radio"]:checked) {
+  border-color: #059669;
+  background: #ecfdf5;
 }
 
-.price-basis-card input[type="radio"]:checked ~ .price-basis-content .basis-title {
-  color: var(--primary-color, #2563eb);
+.price-basis-card input[type="radio"] {
+  accent-color: #059669;
+  cursor: pointer;
+}
+
+.price-basis-card.active .basis-title,
+.price-basis-card:has(input[type="radio"]:checked) .basis-title {
+  color: #065f46;
 }
 
 .price-basis-content {
@@ -7334,6 +7403,7 @@ mark {
   font-size: 0.85rem;
   font-weight: 700;
   color: var(--text-main);
+  transition: color 0.15s ease;
 }
 
 .basis-desc {

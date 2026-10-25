@@ -457,7 +457,7 @@ def export_excel():
             export_tree_to_excel(
                 tree_data,
                 server_file_path,
-                vendor="price_sheet",
+                vendor=target_format,
                 cash_discount_pct=cash_discount_pct,
                 mode=cash_discount_mode,
                 export_type="price_sheet",

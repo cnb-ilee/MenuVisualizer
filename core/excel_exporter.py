@@ -859,13 +859,16 @@ def export_price_sheet_excel(
     pct = float(cash_discount_pct) if cash_discount_pct is not None else 4.0
     m = (mode or "multiply").strip().lower()
 
-    detected_system = (
-        tree_or_dict.get("details", {}).get("system")
-        or tree_or_dict.get("system")
-        or (vendor if vendor and vendor not in ("price_sheet", "dual_pricing", "cash_discount", "prices") else "")
-        or ""
-    ).strip().lower()
-    is_clover = "clover" in detected_system
+    chosen_vendor = (vendor or "").strip().lower()
+    if chosen_vendor in ("clover", "kwickpos", "kwick"):
+        is_clover = "clover" in chosen_vendor
+    else:
+        detected_system = (
+            tree_or_dict.get("details", {}).get("system")
+            or tree_or_dict.get("system")
+            or ""
+        ).strip().lower()
+        is_clover = "kwick" not in detected_system
 
     def _calc_prices(raw_p: float) -> tuple[float, float]:
         if is_clover:
@@ -1078,7 +1081,7 @@ def export_price_sheet_excel(
 def export_tree_to_excel(
     tree_or_dict: dict[str, Any],
     output_path: str,
-    vendor: str = "clover",
+    vendor: str | None = None,
     template_path: str | None = None,
     cash_discount_pct: float = 4.0,
     mode: str = "multiply",
@@ -1096,7 +1099,7 @@ def export_tree_to_excel(
     output_path : str
         Target file path (.xlsx).
     vendor : str, optional
-        'clover', 'kwickpos', or 'price_sheet'. Defaults to 'clover'.
+        'clover', 'kwickpos', or 'price_sheet'. Defaults to tree vendor or 'clover'.
     template_path : str, optional
         Path to an existing POS export file to use as a template.
     cash_discount_pct : float, optional
@@ -1114,16 +1117,25 @@ def export_tree_to_excel(
         The resolved output file path.
     """
     et = (export_type or "").strip().lower()
-    v = (vendor or "clover").strip().lower()
+    raw_v = (vendor or "").strip().lower()
 
-    if et in ("price_sheet", "dual_pricing", "cash_discount") or v in ("price_sheet", "dual_pricing", "cash_discount"):
+    if et in ("price_sheet", "dual_pricing", "cash_discount") or raw_v in ("price_sheet", "dual_pricing", "cash_discount"):
         return export_price_sheet_excel(
             tree_or_dict,
             output_path,
             cash_discount_pct=cash_discount_pct,
             mode=mode,
-            vendor=vendor,
+            vendor=vendor if raw_v not in ("price_sheet", "dual_pricing", "cash_discount") else None,
         )
+
+    v = raw_v
+    if not v:
+        tree_sys = (
+            tree_or_dict.get("details", {}).get("system")
+            or tree_or_dict.get("system")
+            or "clover"
+        ).strip().lower()
+        v = "kwickpos" if "kwick" in tree_sys else "clover"
 
     if "kwick" in v:
         return export_to_kwickpos_excel(

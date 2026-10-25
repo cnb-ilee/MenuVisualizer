@@ -443,11 +443,11 @@
 
 
 
-        <!-- Target POS Format (Shown for POS Import) -->
+        <!-- Target POS Format -->
 
         <div class="form-group" id="group-target-pos">
 
-          <label class="form-label">Target POS Format:</label>
+          <label class="form-label" id="target-pos-label">Target POS Format:</label>
 
           <div class="format-options">
 
@@ -479,18 +479,18 @@
         <div class="form-group" id="group-pos-price-basis">
           <label class="form-label">Export Pricing Basis:</label>
           <div class="price-basis-toggle-group">
-            <label class="price-basis-card" id="price-basis-card-orig">
-              <input type="radio" name="export-price-basis" value="original" checked>
+            <label class="price-basis-card active" id="price-basis-card-orig">
+              <input type="radio" name="export-price-basis" value="original" id="price-basis-radio-orig" checked>
               <div class="price-basis-content">
                 <div class="basis-title">💵 Original Price</div>
                 <div class="basis-desc">Standard Base / Cash Menu Price</div>
               </div>
             </label>
             <label class="price-basis-card" id="price-basis-card-card">
-              <input type="radio" name="export-price-basis" value="card">
+              <input type="radio" name="export-price-basis" value="card" id="price-basis-radio-card">
               <div class="price-basis-content">
                 <div class="basis-title">💳 Card Price</div>
-                <div class="basis-desc">Dual Pricing / Non-Cash Adjusted (+%)</div>
+                <div class="basis-desc" id="price-basis-card-desc">Dual Pricing (Clover: ÷0.96)</div>
               </div>
             </label>
           </div>
@@ -532,7 +532,18 @@
 
             </div>
 
-            <div class="price-sheet-hint">
+            <!-- Dynamic POS Formula Display -->
+            <div class="export-formula-banner" id="export-formula-banner">
+              <div class="formula-header">
+                <span class="formula-pos-badge" id="formula-pos-badge">🍀 Clover POS Margin Formula</span>
+                <span class="formula-example" id="formula-example">Sample: $10.00 cash → $10.42 card</span>
+              </div>
+              <div class="formula-equation" id="formula-equation">
+                Formula: Card Price = Original Price ÷ (1 - 0.04) = <strong>Original Price ÷ 0.96</strong>
+              </div>
+            </div>
+
+            <div class="price-sheet-hint" id="price-sheet-hint" style="display: none;">
 
               <span>💡 All unnecessary columns and $0.00 entries are excluded — only <strong>Category</strong>, <strong>Item</strong>, <strong>Modifier Group</strong>, <strong>Choice</strong>, <strong>Original Price</strong>, and <strong>Card Discount Price</strong> are exported.</span>
 

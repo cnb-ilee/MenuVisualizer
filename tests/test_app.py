@@ -59,7 +59,11 @@ def run():
     results.append(check("HTML has Original Price text in toggle", "Original Price" in html_text))
     results.append(check("HTML contains export purpose import radio", "id=\"purpose-radio-import\"" in html_text))
     results.append(check("HTML contains export purpose price sheet radio", "id=\"purpose-radio-prices\"" in html_text))
+    results.append(check("HTML contains price basis original radio", "id=\"price-basis-radio-orig\"" in html_text))
+    results.append(check("HTML contains price basis card radio", "id=\"price-basis-radio-card\"" in html_text))
+    results.append(check("HTML price-basis-card-orig has active highlight class by default", "id=\"price-basis-card-orig\"" in html_text and "price-basis-card active" in html_text))
     results.append(check("HTML contains price sheet config container", "id=\"group-price-sheet-options\"" in html_text))
+    results.append(check("HTML contains price sheet hint element", "id=\"price-sheet-hint\"" in html_text))
     results.append(check("HTML contains export discount percentage input", "id=\"export-discount-pct\"" in html_text))
     results.append(check("HTML contains export discount direction dropdown", "id=\"export-discount-mode\"" in html_text))
 
@@ -222,6 +226,30 @@ def run():
     actual_cols = [ws_api.cell(row=1, column=i).value for i in range(1, 7)]
     results.append(check("Price Sheet headers match required 6 columns", actual_cols == expected_cols))
 
+    # POST Price Sheet Export with selected format = "kwickpos" on Clover tree
+    res_exp_kwick_prices = client.post(
+        "/api/export/excel",
+        json={
+            "system_id": "clover",
+            "export_type": "price_sheet",
+            "format": "kwickpos",
+            "cash_discount_pct": 4.0,
+            "cash_discount_mode": "multiply",
+            "filename": "price_sheet_kwick_calc.xlsx",
+        },
+    )
+    results.append(check("POST /api/export/excel for Price Sheet with KwickPOS format returns 200 OK", res_exp_kwick_prices.status_code == 200))
+    wb_kwick_ps = openpyxl.load_workbook(io.BytesIO(res_exp_kwick_prices.data))
+    ws_kwick_ps = wb_kwick_ps["Price Sheet"]
+    kwick_calc_matched = False
+    for r_idx in range(2, ws_kwick_ps.max_row + 1):
+        o_val = ws_kwick_ps.cell(row=r_idx, column=5).value
+        c_val = ws_kwick_ps.cell(row=r_idx, column=6).value
+        if isinstance(o_val, (int, float)) and o_val > 0:
+            kwick_calc_matched = (c_val == round(o_val * 1.04, 2))
+            break
+    results.append(check("Price Sheet with KwickPOS format calculates Card Price with 1.04 markup", kwick_calc_matched))
+
     # ── 8. Static Assets & Client-Side JavaScript Integrity ───────────
     print("\n-- Client Static Assets & JavaScript Syntax Verification --")
     res_js = client.get("/static/js/tree.js")
@@ -278,6 +306,109 @@ process.exit(0);
 """
     proc_test = subprocess.run(["node", "-e", node_test_code], capture_output=True, text=True)
     results.append(check("tree.js audit logic (grammar, dismiss, restore, live recheck) passes in Node", proc_test.returncode == 0, proc_test.stderr.strip()))
+
+    # Run Node execution test for export modal price basis & hint toggling
+    node_export_test = """
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync('app/static/js/tree.js', 'utf8');
+const pStart = code.indexOf('function setExportPurpose(');
+const pEnd = code.indexOf('async function doExportExcel(');
+const exportCode = code.slice(pStart, pEnd);
+
+function makeEl() {
+  return {
+    classList: {
+      classes: new Set(),
+      toggle(cls, val) { if (val) this.classes.add(cls); else this.classes.delete(cls); },
+      contains(cls) { return this.classes.has(cls); }
+    },
+    style: {},
+    checked: false,
+    value: '',
+    dataset: {}
+  };
+}
+
+const sandbox = {
+  state: { currentSystem: 'clover', treeData: { details: { system: 'clover' } } },
+  elements: {
+    purposeCardImport: makeEl(),
+    purposeCardPrices: makeEl(),
+    purposeRadioImport: makeEl(),
+    purposeRadioPrices: makeEl(),
+    formatCardClover: makeEl(),
+    formatCardKwickpos: makeEl(),
+    formatRadioClover: makeEl(),
+    formatRadioKwickpos: makeEl(),
+    groupTargetPos: makeEl(),
+    groupPosPriceBasis: makeEl(),
+    groupPriceSheetOptions: makeEl(),
+    priceSheetHint: makeEl(),
+    priceBasisCardOrig: makeEl(),
+    priceBasisCardCard: makeEl(),
+    priceBasisCardDesc: makeEl(),
+    priceBasisRadioOrig: makeEl(),
+    priceBasisRadioCard: makeEl(),
+    exportDiscountPct: Object.assign(makeEl(), { value: '4' }),
+    exportDiscountMode: Object.assign(makeEl(), { value: 'multiply' }),
+    exportFormulaBanner: makeEl(),
+    formulaPosBadge: makeEl(),
+    formulaExample: makeEl(),
+    formulaEquation: makeEl(),
+    exportFilenameInput: makeEl()
+  },
+  document: {
+    querySelector: (sel) => {
+      if (sel === 'input[name="export-purpose"]:checked') return { value: sandbox.elements.purposeRadioPrices.checked ? 'price_sheet' : 'pos_import' };
+      if (sel === 'input[name="export-price-basis"]:checked') return { value: sandbox.elements.priceBasisRadioCard.checked ? 'card' : 'original' };
+      if (sel === 'input[name="export-format"]:checked') return { value: sandbox.elements.formatRadioKwickpos.checked ? 'kwickpos' : 'clover' };
+      return null;
+    }
+  },
+  getDefaultExportFilename: () => 'test.xlsx'
+};
+
+vm.createContext(sandbox);
+vm.runInContext(exportCode + '\\nglobalThis.exp = { setExportPurpose, setExportFormat, setExportPriceBasis };', sandbox);
+const { setExportPurpose, setExportFormat, setExportPriceBasis } = sandbox.exp;
+
+// 1. Initial POS Import with Original Price
+setExportPurpose('pos_import');
+setExportPriceBasis('original');
+if (!sandbox.elements.priceBasisCardOrig.classList.contains('active')) process.exit(1);
+if (sandbox.elements.priceBasisCardCard.classList.contains('active')) process.exit(2);
+if (sandbox.elements.groupPriceSheetOptions.style.display !== 'none') process.exit(3);
+if (sandbox.elements.priceSheetHint.style.display !== 'none') process.exit(4);
+
+// 2. Select Card Price under POS Import (Clover format):
+// Card Price card is highlighted, dual pricing configuration is shown, priceSheetHint is HIDDEN,
+// and Clover margin formula (divide by 0.96) is displayed!
+setExportFormat('clover');
+setExportPriceBasis('card');
+if (!sandbox.elements.priceBasisCardCard.classList.contains('active')) process.exit(5);
+if (sandbox.elements.priceBasisCardOrig.classList.contains('active')) process.exit(6);
+if (sandbox.elements.groupPriceSheetOptions.style.display !== 'block') process.exit(7);
+if (sandbox.elements.priceSheetHint.style.display !== 'none') process.exit(8);
+if (!sandbox.elements.formulaEquation.innerHTML.includes('÷ 0.96')) process.exit(9);
+if (!sandbox.elements.formulaPosBadge.textContent.includes('Clover')) process.exit(10);
+
+// 3. Switch Target POS format to KwickPOS:
+// Formula updates dynamically to KwickPOS markup formula (multiply by 1.04)!
+setExportFormat('kwickpos');
+if (!sandbox.elements.formulaEquation.innerHTML.includes('× 1.04')) process.exit(11);
+if (!sandbox.elements.formulaPosBadge.textContent.includes('KwickPOS')) process.exit(12);
+
+// 4. Switch to Price Sheet:
+// Price Sheet purpose active, target POS format stays selectable (visible), dual pricing options visible, AND priceSheetHint is SHOWN!
+setExportPurpose('price_sheet');
+if (sandbox.elements.groupTargetPos.style.display !== 'block') process.exit(13);
+if (sandbox.elements.priceSheetHint.style.display !== 'block') process.exit(14);
+
+process.exit(0);
+"""
+    proc_exp_test = subprocess.run(["node", "-e", node_export_test], capture_output=True, text=True)
+    results.append(check("tree.js export modal pricing basis highlights and suppresses hint for POS export", proc_exp_test.returncode == 0, f"exit code: {proc_exp_test.returncode}, stderr: {proc_exp_test.stderr.strip()}"))
 
     # ── Summary ──────────────────────────────────────────────────────
     passed = sum(results)

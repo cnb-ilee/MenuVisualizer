@@ -97,9 +97,20 @@
     purposeCardImport: document.getElementById("purpose-card-import"),
     purposeCardPrices: document.getElementById("purpose-card-prices"),
     groupTargetPos: document.getElementById("group-target-pos"),
+    targetPosLabel: document.getElementById("target-pos-label"),
     groupPriceSheetOptions: document.getElementById("group-price-sheet-options"),
+    priceSheetHint: document.getElementById("price-sheet-hint"),
+    priceBasisCardOrig: document.getElementById("price-basis-card-orig"),
+    priceBasisCardCard: document.getElementById("price-basis-card-card"),
+    priceBasisCardDesc: document.getElementById("price-basis-card-desc"),
+    priceBasisRadioOrig: document.getElementById("price-basis-radio-orig"),
+    priceBasisRadioCard: document.getElementById("price-basis-radio-card"),
     exportDiscountPct: document.getElementById("export-discount-pct"),
     exportDiscountMode: document.getElementById("export-discount-mode"),
+    exportFormulaBanner: document.getElementById("export-formula-banner"),
+    formulaPosBadge: document.getElementById("formula-pos-badge"),
+    formulaExample: document.getElementById("formula-example"),
+    formulaEquation: document.getElementById("formula-equation"),
   };
 
   // ------------------------------------------------------------------
@@ -300,17 +311,40 @@
       });
     }
 
-    // Export Modal Price Basis toggle listeners
+    // Export Modal Price Basis selection cards & radios
     const priceBasisRadios = document.querySelectorAll('input[name="export-price-basis"]');
     priceBasisRadios.forEach((radio) => {
       radio.addEventListener("change", (e) => {
-        const val = e.target.value;
-        const isPriceSheet = (document.querySelector('input[name="export-purpose"]:checked')?.value === "price_sheet");
-        if (elements.groupPriceSheetOptions) {
-          elements.groupPriceSheetOptions.style.display = (isPriceSheet || val === "card") ? "block" : "none";
-        }
+        setExportPriceBasis(e.target.value);
       });
     });
+
+    if (elements.priceBasisCardOrig) {
+      elements.priceBasisCardOrig.addEventListener("click", () => {
+        setExportPriceBasis("original");
+      });
+    }
+
+    if (elements.priceBasisCardCard) {
+      elements.priceBasisCardCard.addEventListener("click", () => {
+        setExportPriceBasis("card");
+      });
+    }
+
+    if (elements.exportDiscountPct) {
+      elements.exportDiscountPct.addEventListener("input", () => {
+        updateExportFormulaDisplay();
+      });
+      elements.exportDiscountPct.addEventListener("change", () => {
+        updateExportFormulaDisplay();
+      });
+    }
+
+    if (elements.exportDiscountMode) {
+      elements.exportDiscountMode.addEventListener("change", () => {
+        updateExportFormulaDisplay();
+      });
+    }
 
     // Cash Discount Dual Pricing Listeners
     if (elements.toggleCashDiscount) {
@@ -596,7 +630,12 @@
     }
 
     if (elements.groupTargetPos) {
-      elements.groupTargetPos.style.display = isPriceSheet ? "none" : "block";
+      elements.groupTargetPos.style.display = "block";
+    }
+    if (elements.targetPosLabel) {
+      elements.targetPosLabel.textContent = isPriceSheet
+        ? "Target POS Format (Pricing Calculation):"
+        : "Target POS Format:";
     }
     if (elements.groupPosPriceBasis) {
       elements.groupPosPriceBasis.style.display = isPriceSheet ? "none" : "block";
@@ -605,6 +644,11 @@
     if (elements.groupPriceSheetOptions) {
       elements.groupPriceSheetOptions.style.display = (isPriceSheet || currentPriceBasis === "card") ? "block" : "none";
     }
+    if (elements.priceSheetHint) {
+      elements.priceSheetHint.style.display = isPriceSheet ? "block" : "none";
+    }
+
+    updateExportFormulaDisplay();
 
     // Auto-update filename to match new purpose if user hasn't typed a custom name
     if (elements.exportFilenameInput) {
@@ -647,6 +691,110 @@
         elements.exportFilenameInput.dataset.lastDefault = newDefault;
       }
     }
+
+    updateExportFormulaDisplay();
+  }
+
+  function setExportPriceBasis(basis) {
+    const isCard = (basis === "card");
+    if (elements.priceBasisCardOrig && elements.priceBasisCardCard) {
+      elements.priceBasisCardOrig.classList.toggle("active", !isCard);
+      elements.priceBasisCardCard.classList.toggle("active", isCard);
+    }
+    if (elements.priceBasisRadioOrig && elements.priceBasisRadioCard) {
+      elements.priceBasisRadioOrig.checked = !isCard;
+      elements.priceBasisRadioCard.checked = isCard;
+    }
+
+    const isPriceSheet = (document.querySelector('input[name="export-purpose"]:checked')?.value === "price_sheet");
+    if (elements.groupPriceSheetOptions) {
+      elements.groupPriceSheetOptions.style.display = (isPriceSheet || isCard) ? "block" : "none";
+    }
+    if (elements.priceSheetHint) {
+      elements.priceSheetHint.style.display = isPriceSheet ? "block" : "none";
+    }
+
+    updateExportFormulaDisplay();
+  }
+
+  function updateExportFormulaDisplay() {
+    const purpose = document.querySelector('input[name="export-purpose"]:checked')?.value || "pos_import";
+    const isPriceSheet = (purpose === "price_sheet");
+    const currentPriceBasis = document.querySelector('input[name="export-price-basis"]:checked')?.value || "original";
+
+    // Format selected on Target POS radio (now available for both POS Import and Price Sheet)
+    const selectedFormatRadio = document.querySelector('input[name="export-format"]:checked');
+    const format = selectedFormatRadio ? selectedFormatRadio.value : "clover";
+    const isClover = (format !== "kwickpos");
+
+    // Percentage & Mode
+    let pctVal = parseFloat(elements.exportDiscountPct?.value || "4");
+    if (isNaN(pctVal) || pctVal < 0) pctVal = 4.0;
+    const mode = (elements.exportDiscountMode?.value || "multiply");
+    const isMultiply = (mode !== "divide");
+
+    // Compute equation details
+    let badgeText = "";
+    let equationHtml = "";
+    let exampleText = "";
+    let basisDescText = "";
+
+    if (isClover) {
+      // Clover Margin Formula
+      const marginFactor = Math.max(0.01, 1 - (pctVal / 100));
+      const factorStr = marginFactor.toFixed(2);
+      badgeText = "🍀 Clover POS Margin Formula";
+      if (isMultiply) {
+        // Original -> Card: card = orig / (1 - pct)
+        const sampleCard = (10.0 / marginFactor).toFixed(2);
+        equationHtml = `Card Price = Original Price ÷ (1 - ${(pctVal / 100).toFixed(2)}) = <strong>Original Price ÷ ${factorStr}</strong>`;
+        exampleText = `Sample: $10.00 cash → $${sampleCard} card`;
+        basisDescText = `Clover margin: Original ÷ ${factorStr}`;
+      } else {
+        // Card -> Original: orig = card * (1 - pct)
+        const sampleOrig = (10.42 * marginFactor).toFixed(2);
+        equationHtml = `Original Price = Card Price × (1 - ${(pctVal / 100).toFixed(2)}) = <strong>Card Price × ${factorStr}</strong>`;
+        exampleText = `Sample: $10.42 card → $${sampleOrig} cash`;
+        basisDescText = `Clover margin: Card × ${factorStr}`;
+      }
+    } else {
+      // KwickPOS Markup Formula
+      const markupFactor = 1 + (pctVal / 100);
+      const factorStr = markupFactor.toFixed(2);
+      badgeText = "⚡ KwickPOS Markup Formula";
+      if (isMultiply) {
+        // Original -> Card: card = orig * (1 + pct)
+        const sampleCard = (10.0 * markupFactor).toFixed(2);
+        equationHtml = `Card Price = Original Price × (1 + ${(pctVal / 100).toFixed(2)}) = <strong>Original Price × ${factorStr}</strong>`;
+        exampleText = `Sample: $10.00 cash → $${sampleCard} card`;
+        basisDescText = `KwickPOS markup: Original × ${factorStr}`;
+      } else {
+        // Card -> Original: orig = card / (1 + pct)
+        const sampleOrig = (10.40 / markupFactor).toFixed(2);
+        equationHtml = `Original Price = Card Price ÷ (1 + ${(pctVal / 100).toFixed(2)}) = <strong>Card Price ÷ ${factorStr}</strong>`;
+        exampleText = `Sample: $10.40 card → $${sampleOrig} cash`;
+        basisDescText = `KwickPOS markup: Card ÷ ${factorStr}`;
+      }
+    }
+
+    if (elements.priceBasisCardDesc) {
+      elements.priceBasisCardDesc.textContent = basisDescText;
+    }
+
+    if (elements.formulaPosBadge) {
+      elements.formulaPosBadge.textContent = badgeText;
+    }
+    if (elements.formulaExample) {
+      elements.formulaExample.textContent = exampleText;
+    }
+    if (elements.formulaEquation) {
+      elements.formulaEquation.innerHTML = `Formula: ${equationHtml}`;
+    }
+
+    if (elements.exportFormulaBanner) {
+      elements.exportFormulaBanner.classList.toggle("kwickpos-theme", !isClover);
+      elements.exportFormulaBanner.style.display = (isPriceSheet || currentPriceBasis === "card") ? "flex" : "none";
+    }
   }
 
   function openExportModal() {
@@ -657,9 +805,8 @@
     const isKwick = currentSys.includes("kwick");
     const initialFormat = isKwick ? "kwickpos" : "clover";
 
-    // Reset price basis to original default
-    const origBasisRadio = document.querySelector('input[name="export-price-basis"][value="original"]');
-    if (origBasisRadio) origBasisRadio.checked = true;
+    // Reset price basis to original default with active highlights
+    setExportPriceBasis("original");
 
     // Sync dual pricing values with current state
     if (elements.exportDiscountPct) {
@@ -671,6 +818,7 @@
 
     setExportFormat(initialFormat);
     setExportPurpose("pos_import");
+    updateExportFormulaDisplay();
 
     elements.exportModal.style.display = "flex";
 
@@ -729,7 +877,7 @@
       if (btn) {
         btn.disabled = true;
         btn.innerHTML = isPriceSheet
-          ? `<span>⏳ Exporting Dual Price Sheet...</span>`
+          ? `<span>⏳ Exporting Dual Price Sheet (${selectedFormat === "kwickpos" ? "KwickPOS" : "Clover"})...</span>`
           : `<span>⏳ Exporting ${selectedFormat === "kwickpos" ? "KwickPOS" : "Clover"} Excel...</span>`;
       }
 
@@ -738,7 +886,7 @@
         filename: filename,
         tree: state.treeData,
         export_type: isPriceSheet ? "price_sheet" : "pos_import",
-        format: isPriceSheet ? "price_sheet" : selectedFormat,
+        format: selectedFormat,
         price_basis: priceBasis,
         cash_discount_pct: discountPct,
         cash_discount_mode: discountMode,
