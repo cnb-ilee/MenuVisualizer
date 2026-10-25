@@ -240,12 +240,45 @@ class CloverParser(BasePOSParser):
         modifier_groups = self._parse_modifier_groups(mods_df, mods_cols)
         items = self._parse_items(items_df, items_cols, items_extra)
 
-        return {
+        # Parse Tax Rates sheet if present
+        tax_rates: list[dict[str, Any]] = []
+        tax_sheet = next((s for s in available_sheets if "tax" in s.lower()), None)
+        if tax_sheet:
+            try:
+                tax_df = pd.read_excel(file_path, sheet_name=tax_sheet)
+                tax_rates = self._parse_tax_rates(tax_df)
+            except Exception:
+                pass
+
+        result: dict[str, Any] = {
             "system": "Clover",
             "categories": categories,
             "modifier_groups": modifier_groups,
             "items": items,
         }
+        if tax_rates:
+            result["tax_rates"] = tax_rates
+
+        return result
+
+    def _parse_tax_rates(self, df: pd.DataFrame) -> list[dict[str, Any]]:
+        """Parse rows from the Clover Tax Rates sheet."""
+        tax_rates: list[dict[str, Any]] = []
+        for _, row in df.iterrows():
+            tid = self.safe_str(row.get("Tax Rate ID") if "Tax Rate ID" in df.columns else row.get("ID"))
+            name = self.safe_str(row.get("Name"))
+            rate = row.get("Tax Rate") if "Tax Rate" in df.columns else None
+            amount = row.get("Tax Amount") if "Tax Amount" in df.columns else None
+            default_val = self.safe_str(row.get("Default?")) if "Default?" in df.columns else ""
+            if tid or name or pd.notna(rate) or pd.notna(amount):
+                tax_rates.append({
+                    "id": tid,
+                    "name": name,
+                    "rate": float(rate) if (pd.notna(rate) and rate != "") else None,
+                    "amount": float(amount) if (pd.notna(amount) and amount != "") else None,
+                    "default": default_val.strip().lower() in ("yes", "true", "1"),
+                })
+        return tax_rates
 
     # ------------------------------------------------------------------
     # Sheet Parsers with Forward-Fill (ffill) Logic

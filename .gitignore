@@ -39,6 +39,9 @@ exports/
 # Raw POS Excel import files (contains business data — do not commit)
 imports/
 
+# Temporary / manual test output workbooks
+test_*.xlsx
+
 # =============================================================================
 # OS & Editor
 # =============================================================================

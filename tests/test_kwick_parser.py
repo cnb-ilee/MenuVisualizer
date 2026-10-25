@@ -359,6 +359,82 @@ def run():
         detail=f"got items={len(parsed_multi_row)}, mgs={parsed_multi_row[0]['modifier_groups'] if parsed_multi_row else 'None'}"
     ))
 
+    # ── Group ID and Blank Group Name continuation test ──────────────────────
+    print("\n-- Group ID & Blank Group Name Continuation --")
+    synth_mods_df = pd.DataFrame([
+        {"Group ID": 1, "Group Name": "Chicken Style", "Min": 1, "Max": 1, "Modifier Name": "Crispy", "Price": 0.0},
+        {"Group ID": 1, "Group Name": None, "Min": 1, "Max": 1, "Modifier Name": "Naked", "Price": 0.0},
+        {"Group ID": 1, "Group Name": None, "Min": 1, "Max": 1, "Modifier Name": "Boneless", "Price": 0.0},
+        {"Group ID": 2, "Group Name": "Chicken Flavor", "Min": 1, "Max": 1, "Modifier Name": "Fried", "Price": 0.0},
+        {"Group ID": 2, "Group Name": None, "Min": 1, "Max": 1, "Modifier Name": "Sweet & Spicy", "Price": 0.0},
+        {"Group ID": 3, "Group Name": "Chicken Sides", "Min": 1, "Max": 1, "Modifier Name": "Radish", "Price": 0.0},
+    ])
+    parsed_mgs = parser._parse_modifier_groups(
+        synth_mods_df,
+        {"group_id": "Group ID", "group_name": "Group Name", "min": "Min", "max": "Max", "modifier_name": "Modifier Name", "price": "Price"}
+    )
+    results.append(check(
+        "Parses 3 groups from rows with blank continuation Group Name",
+        len(parsed_mgs) == 3,
+        detail=f"got {len(parsed_mgs)} groups"
+    ))
+    g1 = next((g for g in parsed_mgs if g.get("id") == "1"), None)
+    results.append(check(
+        "Group ID 1 captures all 3 options despite blank Group Name rows",
+        g1 is not None and len(g1.get("modifiers", [])) == 3,
+        detail=f"got {len(g1.get('modifiers', [])) if g1 else 0} modifiers"
+    ))
+
+    synth_items_df = pd.DataFrame([{
+        "KwickPOS-ID": "2001",
+        "Category Name": "Chicken",
+        "Item Name": "Wings 6 pcs",
+        "Price": 10.99,
+        "Modifier Groups": "Group 1; Chicken Flavor; Group 3",
+    }])
+    parsed_gid_items = parser._parse_items(
+        synth_items_df,
+        {"id": "KwickPOS-ID", "category": "Category Name", "name": "Item Name", "price": "Price", "modifier_groups": "Modifier Groups"},
+        [],
+        known_modifier_groups=parsed_mgs,
+    )
+    results.append(check(
+        "Resolves 'Group 1; Chicken Flavor; Group 3' to canonical group names",
+        len(parsed_gid_items) == 1 and parsed_gid_items[0]["modifier_groups"] == [
+            "Chicken Style", "Chicken Flavor", "Chicken Sides"
+        ],
+        detail=f"got {parsed_gid_items[0]['modifier_groups'] if parsed_gid_items else 'None'}"
+    ))
+
+    # Real-world import check if test file HelloWings_KwickPOS.xlsx is present in imports
+    hellowings_file = os.path.join(os.path.dirname(__file__), "..", "imports", "20261024_170708_HelloWings_KwickPOS.xlsx")
+    if os.path.exists(hellowings_file):
+        hw_result = parser.parse(hellowings_file, force_detect=True)
+        results.append(check(
+            "HelloWings import: 16 modifier groups parsed",
+            len(hw_result["modifier_groups"]) == 16,
+            detail=f"got {len(hw_result['modifier_groups'])}"
+        ))
+        hw_wings = next((i for i in hw_result["items"] if i.get("name") == "Chicken Wings 6 pcs"), None)
+        results.append(check(
+            "HelloWings import: 'Chicken Wings 6 pcs' resolves 'Group 1' & 'Group 3'",
+            hw_wings is not None and hw_wings.get("modifier_groups") == ["Chicken Style", "Chicken Flavor", "Chicken Sides"],
+            detail=f"got {hw_wings.get('modifier_groups') if hw_wings else 'None'}"
+        ))
+        hw_tree = convert_to_tree(hw_result, auto_export=False)
+        hw_tree_wings = None
+        for cat in hw_tree.get("children", []):
+            for itm in cat.get("children", []):
+                if itm.get("name") == "Chicken Wings 6 pcs":
+                    hw_tree_wings = itm
+                    break
+        hw_tree_mgs = [mg["name"] for mg in hw_tree_wings.get("children", [])] if hw_tree_wings else []
+        results.append(check(
+            "HelloWings tree: 'Chicken Wings 6 pcs' has all 3 modifier groups attached",
+            hw_tree_mgs == ["Chicken Style", "Chicken Flavor", "Chicken Sides"],
+            detail=f"got {hw_tree_mgs}"
+        ))
+
     # Real-world import check if test file kwickpos_3.xlsx is present in imports
     real_import_file = os.path.join(os.path.dirname(__file__), "..", "imports", "20261022_171249_kwickpos_3.xlsx")
     if os.path.exists(real_import_file):

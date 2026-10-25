@@ -142,6 +142,7 @@ def convert_to_tree(
     raw_mod_groups = pos_dict.get("modifier_groups", [])
     mg_by_name: dict[str, dict] = {}
     mg_by_id: dict[str, dict] = {}
+    mg_by_alias: dict[str, dict] = {}
 
     for g in raw_mod_groups:
         g_name = str(g.get("name", "")).strip()
@@ -149,7 +150,24 @@ def convert_to_tree(
             mg_by_name[g_name] = g
         gid = g.get("id")
         if gid is not None and str(gid).strip():
-            mg_by_id[str(gid).strip()] = g
+            gid_str = str(gid).strip()
+            mg_by_id[gid_str] = g
+            mg_by_alias[f"group {gid_str}".lower()] = g
+            mg_by_alias[f"group id {gid_str}".lower()] = g
+            mg_by_alias[f"group id: {gid_str}".lower()] = g
+            mg_by_alias[f"group#{gid_str}".lower()] = g
+            mg_by_alias[f"group #{gid_str}".lower()] = g
+            try:
+                gid_num = str(int(float(gid_str)))
+                mg_by_id[gid_num] = g
+                mg_by_alias[gid_num] = g
+                mg_by_alias[f"group {gid_num}".lower()] = g
+                mg_by_alias[f"group id {gid_num}".lower()] = g
+                mg_by_alias[f"group id: {gid_num}".lower()] = g
+                mg_by_alias[f"group#{gid_num}".lower()] = g
+                mg_by_alias[f"group #{gid_num}".lower()] = g
+            except (ValueError, TypeError):
+                pass
 
     mg_by_name_lower: dict[str, dict] = {k.lower(): v for k, v in mg_by_name.items()}
 
@@ -288,7 +306,12 @@ def convert_to_tree(
                 mg_by_name.get(mg_ref_str)
                 or mg_by_id.get(mg_ref_str)
                 or mg_by_name_lower.get(mg_ref_str.lower())
+                or mg_by_alias.get(mg_ref_str.lower())
             )
+            if not group_data:
+                m = re.match(r"^group\s*(?:id)?\s*[:#]?\s*(\d+)$", mg_ref_str, re.IGNORECASE)
+                if m:
+                    group_data = mg_by_id.get(m.group(1)) or mg_by_alias.get(m.group(1))
             if group_data:
                 mg_subtree = build_mod_group_subtree(group_data)
                 item_node["children"].append(mg_subtree)
@@ -322,6 +345,7 @@ def convert_to_tree(
             "total_categories": len(category_nodes),
             "total_items": len(raw_items),
             "total_modifier_groups": len(raw_mod_groups),
+            **({"tax_rates": pos_dict["tax_rates"]} if pos_dict.get("tax_rates") else {}),
         },
         children=list(category_nodes.values()),
     )

@@ -140,11 +140,14 @@ def tree_to_intermediate(tree_data: dict[str, Any]) -> dict[str, Any]:
                 "extra_fields": extra_fields,
             })
 
+    tax_rates = tree_data.get("details", {}).get("tax_rates") or tree_data.get("tax_rates", [])
+
     return {
         "system": system_name,
         "categories": categories,
         "modifier_groups": list(modifier_groups_map.values()),
         "items": items,
+        "tax_rates": tax_rates,
     }
 
 
@@ -168,8 +171,6 @@ CLOVER_CATEGORIES_HEADERS = [
 CLOVER_TAX_RATES_HEADERS = [
     "Tax Rate ID", "Name", "Tax Rate", "Tax Amount", "Default?"
 ]
-
-CLOVER_DEFAULT_TAX_RATE_ROW = ["3VPC7XTVMXFXJ", "Tax", 0.0825, "", "Yes"]
 
 CLOVER_INSTRUCTIONS_ROWS = [
     ("Clover Inventory Import/Export", None),
@@ -243,6 +244,20 @@ def export_to_clover_excel(
     ]
     modifier_groups = data.get("modifier_groups", [])
     items = data.get("items", [])
+    tax_rates = data.get("tax_rates", [])
+
+    tax_rows: list[list[Any]] = []
+    for tr in tax_rates:
+        rate_val = tr.get("rate")
+        amount_val = tr.get("amount")
+        is_default = "Yes" if tr.get("default") else "No"
+        tax_rows.append([
+            tr.get("id") or "",
+            tr.get("name") or "",
+            rate_val if rate_val is not None else "",
+            amount_val if amount_val is not None else "",
+            is_default if (tr.get("id") or tr.get("name")) else "",
+        ])
 
     # ------------------------------------------------------------------
     # 1. Sheet: Categories
@@ -347,7 +362,7 @@ def export_to_clover_excel(
             item.get("sku") or extra.get("SKU") or None,
             extra.get("Quantity") or "",
             "Yes" if item.get("hidden") else "No",
-            extra.get("Default tax rates?", "Yes"),
+            extra.get("Default tax rates?") or "",
             extra.get("Non-revenue item?", "No"),
             printer_str,
             mg_list[0] if mg_list else None,
@@ -416,7 +431,15 @@ def export_to_clover_excel(
             for r in cat_rows:
                 ws_cats.append(r)
 
-        # Leave 'Instructions & Glossary' and 'Tax Rates' sheets completely untouched
+        # Populate Tax Rates (do not retain template default tax values if empty)
+        if "Tax Rates" in wb.sheetnames:
+            ws_tax = wb["Tax Rates"]
+            if ws_tax.max_row > 1:
+                ws_tax.delete_rows(2, ws_tax.max_row)
+            for r in tax_rows:
+                ws_tax.append(r)
+
+        # Leave 'Instructions & Glossary' sheet completely untouched
         wb.save(output_path)
         wb.close()
     else:
@@ -444,7 +467,8 @@ def export_to_clover_excel(
 
         ws_tax = wb.create_sheet(title="Tax Rates")
         ws_tax.append(CLOVER_TAX_RATES_HEADERS)
-        ws_tax.append(CLOVER_DEFAULT_TAX_RATE_ROW)
+        for r in tax_rows:
+            ws_tax.append(r)
 
         wb.save(output_path)
         wb.close()

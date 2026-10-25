@@ -35,6 +35,8 @@ PARSING & CLEANING CHALLENGES:
 from __future__ import annotations
 
 import html
+import math
+import re
 import pandas as pd
 from typing import Any
 from parsers.base_parser import BasePOSParser
@@ -268,10 +270,7 @@ class KwickPOSParser(BasePOSParser):
         # Process each sheet into standardized structures
         categories = self._parse_categories(cats_df, cats_cols)
         modifier_groups = self._parse_modifier_groups(mods_df, mods_cols)
-        known_mg_names = {
-            g["name"].strip() for g in modifier_groups if g.get("name")
-        }
-        items = self._parse_items(items_df, items_cols, items_extra, known_modifier_groups=known_mg_names)
+        items = self._parse_items(items_df, items_cols, items_extra, known_modifier_groups=modifier_groups)
 
         return {
             "system": "KwickPOS",
@@ -358,12 +357,36 @@ class KwickPOSParser(BasePOSParser):
 
         return categories
 
+    @staticmethod
+    def _clean_group_id(value: Any) -> str | None:
+        """
+        Safely normalize a Group ID value into a clean string.
+        Handles ints, floats (1.0 -> '1'), strings, and NaNs/None.
+        """
+        if value is None:
+            return None
+        if isinstance(value, float) and math.isnan(value):
+            return None
+        s = str(value).strip()
+        if not s:
+            return None
+        try:
+            f = float(s)
+            if f.is_integer():
+                return str(int(f))
+        except (ValueError, TypeError):
+            pass
+        return s
+
     def _parse_modifier_groups(self, df: pd.DataFrame, col_map: dict[str, str | None]) -> list[dict[str, Any]]:
         """
         Extract modifier groups and their modifier choices from Global Modifiers sheet.
 
-        In KwickPOS, rows are NOT row-spanned. Each row is a modifier option linked
-        to the Group ID / Group Name on that same row.
+        Handles:
+        1. KwickPOS exports where Group Name is repeated on every row.
+        2. KwickPOS exports where Group Name / metadata is only defined on the first row
+           of the group and omitted (NaN) on subsequent option rows.
+        3. Groups identifiable by Group ID, Group Name, or continuation order.
         """
         id_col = col_map.get("id") or "KwickPOS-ID"
         gid_col = col_map.get("group_id") or "Group ID"
@@ -376,49 +399,102 @@ class KwickPOSParser(BasePOSParser):
         price_col = col_map.get("price")
         qty_col = col_map.get("quantity")
 
-        groups: dict[str, dict[str, Any]] = {}
+        groups: list[dict[str, Any]] = []
+        groups_by_id: dict[str, dict[str, Any]] = {}
+        groups_by_name: dict[str, dict[str, Any]] = {}
+        active_group: dict[str, Any] | None = None
 
         for _, row in df.iterrows():
-            group_name = self.clean_kwick_text(row.get(gname_col))
-            if not group_name:
+            gid_clean = self._clean_group_id(row.get(gid_col)) if gid_col in df.columns else None
+            raw_gname = row.get(gname_col) if gname_col in df.columns else None
+            gname_clean = self.clean_kwick_text(raw_gname) if pd.notna(raw_gname) else ""
+            galt_clean = self.clean_kwick_text(row.get(galt_col)) if (galt_col and galt_col in df.columns and pd.notna(row.get(galt_col))) else ""
+            min_sel = self._to_int_or_none(row.get(min_col)) if (min_col and min_col in df.columns) else None
+            max_sel = self._to_int_or_none(row.get(max_col)) if (max_col and max_col in df.columns) else None
+            mod_name = self.clean_kwick_text(row.get(mod_col)) if mod_col in df.columns else ""
+
+            target_group: dict[str, Any] | None = None
+
+            if gid_clean is not None:
+                if gid_clean in groups_by_id:
+                    target_group = groups_by_id[gid_clean]
+                    # Update group name if it had a placeholder or empty name
+                    if gname_clean:
+                        if target_group["name"].lower().startswith("group ") and not gname_clean.lower().startswith("group "):
+                            target_group["name"] = gname_clean
+                            groups_by_name[gname_clean] = target_group
+                        elif not target_group["name"]:
+                            target_group["name"] = gname_clean
+                            groups_by_name[gname_clean] = target_group
+                    if galt_clean and not target_group.get("alt_name"):
+                        target_group["alt_name"] = galt_clean
+                    if min_sel is not None and target_group.get("min_select") is None:
+                        target_group["min_select"] = min_sel
+                    if max_sel is not None and target_group.get("max_select") is None:
+                        target_group["max_select"] = max_sel if max_sel > 0 else None
+                else:
+                    group_name = gname_clean or f"Group {gid_clean}"
+                    target_group = {
+                        "id": gid_clean,
+                        "name": group_name,
+                        "alt_name": galt_clean or None,
+                        "auto_popup": False,  # KwickPOS does not export auto-popup flag
+                        "min_select": min_sel,
+                        "max_select": max_sel if (max_sel and max_sel > 0) else None,
+                        "modifiers": [],
+                    }
+                    groups.append(target_group)
+                    groups_by_id[gid_clean] = target_group
+                    if group_name:
+                        groups_by_name[group_name] = target_group
+
+                active_group = target_group
+
+            elif gname_clean:
+                if gname_clean in groups_by_name:
+                    target_group = groups_by_name[gname_clean]
+                else:
+                    target_group = {
+                        "id": None,
+                        "name": gname_clean,
+                        "alt_name": galt_clean or None,
+                        "auto_popup": False,
+                        "min_select": min_sel,
+                        "max_select": max_sel if (max_sel and max_sel > 0) else None,
+                        "modifiers": [],
+                    }
+                    groups.append(target_group)
+                    groups_by_name[gname_clean] = target_group
+
+                active_group = target_group
+
+            elif active_group is not None:
+                target_group = active_group
+
+            else:
                 continue
 
-            if group_name not in groups:
-                group_alt = self.clean_kwick_text(row.get(galt_col)) if galt_col else None
-                min_sel = self._to_int_or_none(row.get(min_col)) if min_col else None
-                max_sel = self._to_int_or_none(row.get(max_col)) if max_col else None
-
-                groups[group_name] = {
-                    "id": self.safe_str(row.get(gid_col)),
-                    "name": group_name,
-                    "alt_name": group_alt or None,
-                    "auto_popup": False,  # KwickPOS does not export auto-popup flag
-                    "min_select": min_sel,
-                    "max_select": max_sel if (max_sel and max_sel > 0) else None,
-                    "modifiers": [],
-                }
-
-            mod_name = self.clean_kwick_text(row.get(mod_col))
-            if mod_name:
-                mod_alt = self.clean_kwick_text(row.get(mod_alt_col)) if mod_alt_col else None
+            # Append modifier choice to the target group if present
+            if mod_name and target_group is not None:
+                mod_alt = self.clean_kwick_text(row.get(mod_alt_col)) if (mod_alt_col and mod_alt_col in df.columns) else None
                 choice_id = self._to_int_or_none(row.get(id_col)) if id_col in df.columns else None
-                groups[group_name]["modifiers"].append({
+                target_group["modifiers"].append({
                     "id": choice_id,
                     "name": mod_name,
                     "alt_name": mod_alt or None,
-                    "price": self.safe_float(row.get(price_col)) if price_col else 0.0,
-                    "required_qty": self._to_int_or_none(row.get(qty_col)) if qty_col else None,
+                    "price": self.safe_float(row.get(price_col)) if (price_col and price_col in df.columns) else 0.0,
+                    "required_qty": self._to_int_or_none(row.get(qty_col)) if (qty_col and qty_col in df.columns) else None,
                     "max_qty": None,
                 })
 
-        return list(groups.values())
+        return groups
 
     def _parse_items(
         self,
         df: pd.DataFrame,
         col_map: dict[str, str | None],
         extra_cols: list[str],
-        known_modifier_groups: set[str] | None = None,
+        known_modifier_groups: Any = None,
     ) -> list[dict[str, Any]]:
         """
         Extract items from the Items sheet.
@@ -427,6 +503,9 @@ class KwickPOSParser(BasePOSParser):
         The Modifier Groups column contains the modifier group(s) linked to this item.
         Multiple modifier groups are commonly delimited by semicolons (';'), commas (','),
         or newlines ('\\n').
+
+        References like 'Group 1' or 'Group ID 1' are automatically resolved to the
+        actual modifier group that has Group ID 1 (e.g. 'Chicken Style').
         """
         id_col = col_map.get("id") or "KwickPOS-ID"
         cat_col = col_map.get("category") or "Category Name"
@@ -439,8 +518,68 @@ class KwickPOSParser(BasePOSParser):
         disc_col = col_map.get("discountable")
         mg_col = col_map.get("modifier_groups")
 
-        known_mg_set = set(known_modifier_groups) if known_modifier_groups else set()
-        known_mg_lower = {g.lower(): g for g in known_mg_set}
+        name_lookup: dict[str, str] = {}
+        id_to_name: dict[str, str] = {}
+        group_alias_lookup: dict[str, str] = {}
+
+        if known_modifier_groups:
+            if isinstance(known_modifier_groups, (list, tuple)):
+                for entry in known_modifier_groups:
+                    if isinstance(entry, dict):
+                        g_name = str(entry.get("name", "")).strip()
+                        g_id = entry.get("id")
+                        if g_name:
+                            name_lookup[g_name.lower()] = g_name
+                        if g_id is not None:
+                            gid_clean = self._clean_group_id(g_id)
+                            if gid_clean and g_name:
+                                id_to_name[gid_clean] = g_name
+                                group_alias_lookup[f"group {gid_clean}".lower()] = g_name
+                                group_alias_lookup[f"group id {gid_clean}".lower()] = g_name
+                                group_alias_lookup[f"group id: {gid_clean}".lower()] = g_name
+                                group_alias_lookup[f"group#{gid_clean}".lower()] = g_name
+                                group_alias_lookup[f"group #{gid_clean}".lower()] = g_name
+                    elif isinstance(entry, str):
+                        clean_str = entry.strip()
+                        if clean_str:
+                            name_lookup[clean_str.lower()] = clean_str
+            elif isinstance(known_modifier_groups, (set, frozenset)):
+                for name in known_modifier_groups:
+                    if isinstance(name, str) and name.strip():
+                        name_lookup[name.strip().lower()] = name.strip()
+            elif isinstance(known_modifier_groups, dict):
+                for k, v in known_modifier_groups.items():
+                    if isinstance(v, str) and v.strip():
+                        name_lookup[str(k).strip().lower()] = v.strip()
+
+        def resolve_mg_token(token: str) -> str:
+            cleaned = self.clean_kwick_text(token)
+            if not cleaned:
+                return ""
+            cleaned_lower = cleaned.lower()
+
+            # 1. Exact match on known group name (case-insensitive)
+            if cleaned_lower in name_lookup:
+                return name_lookup[cleaned_lower]
+
+            # 2. Known alias (e.g. 'group 1', 'group id 1')
+            if cleaned_lower in group_alias_lookup:
+                return group_alias_lookup[cleaned_lower]
+
+            # 3. Regex match for 'Group <id>', 'Group ID <id>', 'Group #<id>'
+            m = re.match(r"^group\s*(?:id)?\s*[:#]?\s*(\d+)$", cleaned, re.IGNORECASE)
+            if m:
+                num = str(int(m.group(1)))
+                if num in id_to_name:
+                    return id_to_name[num]
+
+            # 4. Pure numeric ID (e.g. '1')
+            gid_clean = self._clean_group_id(cleaned)
+            if gid_clean and gid_clean in id_to_name:
+                return id_to_name[gid_clean]
+
+            # 5. Fallback
+            return cleaned
 
         items: list[dict[str, Any]] = []
         item_by_id: dict[str, dict[str, Any]] = {}
@@ -459,7 +598,7 @@ class KwickPOSParser(BasePOSParser):
             if mg_raw:
                 if ";" in mg_raw:
                     raw_tokens = [t.strip() for t in mg_raw.split(";") if t.strip()]
-                elif mg_raw in known_mg_set or mg_raw.lower() in known_mg_lower:
+                elif mg_raw.lower() in name_lookup or mg_raw.lower() in group_alias_lookup:
                     raw_tokens = [mg_raw]
                 elif "\n" in mg_raw:
                     raw_tokens = [t.strip() for t in mg_raw.splitlines() if t.strip()]
@@ -470,14 +609,12 @@ class KwickPOSParser(BasePOSParser):
 
                 seen_mg: set[str] = set()
                 for token in raw_tokens:
-                    cleaned_token = self.clean_kwick_text(token)
-                    if not cleaned_token:
+                    resolved = resolve_mg_token(token)
+                    if not resolved:
                         continue
-                    # Canonicalize casing if matched to known group
-                    canonical_name = known_mg_lower.get(cleaned_token.lower(), cleaned_token)
-                    if canonical_name not in seen_mg:
-                        seen_mg.add(canonical_name)
-                        modifier_groups.append(canonical_name)
+                    if resolved not in seen_mg:
+                        seen_mg.add(resolved)
+                        modifier_groups.append(resolved)
 
             # If item_id is already seen and has a valid ID, merge modifier groups (handles continuation rows)
             if pd.notna(item_id) and str(item_id).strip() and item_id_str in item_by_id:
