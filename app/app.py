@@ -42,12 +42,23 @@ from parsers.clover_parser import CloverParser
 from parsers.kwick_parser import KwickPOSParser
 from parsers.vendor_detector import detect_vendor
 
-app = Flask(__name__)
-
 # Base directory paths
-BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-EXPORTS_DIR = os.path.join(BASE_DIR, "exports")
-IMPORTS_DIR = os.path.join(BASE_DIR, "imports")
+if getattr(sys, "frozen", False):
+    BUNDLE_DIR = getattr(sys, "_MEIPASS", os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+    DATA_DIR = os.path.dirname(sys.executable)
+else:
+    BUNDLE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    DATA_DIR = BUNDLE_DIR
+
+BASE_DIR = BUNDLE_DIR
+EXPORTS_DIR = os.path.join(DATA_DIR, "exports")
+IMPORTS_DIR = os.path.join(DATA_DIR, "imports")
+
+app = Flask(
+    __name__,
+    template_folder=os.path.join(BUNDLE_DIR, "app", "templates"),
+    static_folder=os.path.join(BUNDLE_DIR, "app", "static"),
+)
 
 # Registered sample POS files (loaded only for testing & development)
 SAMPLE_SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {

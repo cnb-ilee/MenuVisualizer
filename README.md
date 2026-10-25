@@ -12,8 +12,9 @@
 - [Features](#-features)
 - [How It Works](#-how-it-works)
 - [Project Structure](#-project-structure)
-- [Prerequisites](#-prerequisites)
-- [Installation](#-installation)
+- [Quick Start: Standalone Executable (.exe)](#-quick-start-standalone-executable-exe)
+- [Prerequisites (Source Code Mode)](#-prerequisites-source-code-mode)
+- [Installation (Source Code Mode)](#-installation-source-code-mode)
 - [How to Use](#-how-to-use)
 - [Understanding the Output](#-understanding-the-output)
 - [Audit Flags Explained](#-audit-flags-explained)
@@ -161,7 +162,34 @@ MenuVisualizer/
 
 ---
 
-## 🔧 Prerequisites
+## 📦 Quick Start: Standalone Executable (.exe)
+
+For end users or ISO setup agents who do not have Python installed and want a ready-to-run desktop tool, a pre-compiled standalone Windows executable (`MenuVisualizer.exe`) is available.
+
+### 1. Download
+Download `MenuVisualizer.zip` or `MenuVisualizer.exe` from the [GitHub Releases](https://github.com/cnb-ilee/MenuVisualizer/releases) page.
+
+### 2. User Permissions & Folder Placement (Important)
+
+> [!IMPORTANT]
+> **File Permissions & Folder Requirements:**
+> - `MenuVisualizer.exe` automatically creates and manages three subfolders in the exact directory where the `.exe` resides:
+>   - `exports/` — stores exported Excel spreadsheets and menu tree JSON files.
+>   - `imports/` — temporarily holds uploaded POS workbooks during parsing.
+>   - `configs/` — stores cached column and sheet mapping configurations.
+> - **You must run `MenuVisualizer.exe` as a user account with standard file creation, write, and delete permissions in that folder.**
+> - **Recommended locations:**
+>   - `C:\Users\<YourUsername>\Documents\MenuVisualizer\`
+>   - `Desktop\MenuVisualizer\`
+>   - Any dedicated user directory or portable drive (e.g., `D:\POS_Tools\`).
+> - **DO NOT place or run the executable in write-protected Windows system folders** (such as `C:\Program Files\`, `C:\Program Files (x86)\`, or `C:\Windows\System32\`), as Windows file system protections will prevent the application from creating its necessary working directories unless explicitly elevated as Administrator.
+
+### 3. Launching
+Simply double-click `MenuVisualizer.exe`. The native desktop application window (powered by Microsoft Edge WebView2) will open immediately.
+
+---
+
+## 🔧 Prerequisites (Source Code Mode)
 
 Before you begin, make sure the following are installed on your Windows 11 machine:
 
@@ -190,7 +218,7 @@ You need the Excel (`.xlsx`) export from the merchant's POS system. Place it in 
 
 ---
 
-## 🚀 Installation
+## 🚀 Installation (Source Code Mode)
 
 Follow these steps exactly. All commands are run in **PowerShell** from the project folder.
 

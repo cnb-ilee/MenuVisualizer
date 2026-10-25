@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import math
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -111,7 +112,17 @@ class BasePOSParser(ABC):
         str
             Full path to the JSON configuration file (e.g., 'configs/clover_column_map.json').
         """
-        return os.path.join(self.config_dir, f"{system_name.lower()}_column_map.json")
+        local_path = os.path.join(self.config_dir, f"{system_name.lower()}_column_map.json")
+        if os.path.exists(local_path):
+            return local_path
+
+        # When running in a frozen PyInstaller bundle, check bundled assets
+        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            bundled_path = os.path.join(sys._MEIPASS, "configs", f"{system_name.lower()}_column_map.json")
+            if os.path.exists(bundled_path):
+                return bundled_path
+
+        return local_path
 
     def load_config(self, system_name: str) -> dict[str, Any] | None:
         """
@@ -155,8 +166,11 @@ class BasePOSParser(ABC):
         str
             The file path where the configuration was saved.
         """
-        os.makedirs(self.config_dir, exist_ok=True)
-        path = self.get_config_path(system_name)
+        save_dir = self.config_dir
+        if getattr(sys, "frozen", False) and not os.path.isabs(save_dir):
+            save_dir = os.path.join(os.path.dirname(sys.executable), save_dir)
+        os.makedirs(save_dir, exist_ok=True)
+        path = os.path.join(save_dir, f"{system_name.lower()}_column_map.json")
         config_data["system"] = system_name
         config_data["updated_at"] = datetime.now().isoformat()
         with open(path, "w", encoding="utf-8") as f:

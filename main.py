@@ -27,7 +27,10 @@ import sys
 import argparse
 
 # Ensure project root is in sys.path
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+    BASE_DIR = sys._MEIPASS
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
 
 # Guard against None stdout/stderr when launched with pythonw.exe (windowed mode without console)
