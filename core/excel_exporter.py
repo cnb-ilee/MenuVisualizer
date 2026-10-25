@@ -294,20 +294,35 @@ def export_to_clover_excel(
         popup = "Yes" if mg.get("auto_popup") else "No"
         choices = mg.get("modifiers", [])
 
+        # Determine group-level min (Required Quantity) and max (Max Quantity)
+        raw_min = mg.get("min_select")
+        if raw_min is None and choices:
+            raw_min = choices[0].get("required_qty")
+        try:
+            req_val = int(float(raw_min)) if raw_min is not None and float(raw_min) > 0 else None
+        except (ValueError, TypeError):
+            req_val = None
+
+        raw_max = mg.get("max_select")
+        if raw_max is None and choices:
+            raw_max = choices[0].get("max_qty")
+        try:
+            max_val = int(float(raw_max)) if raw_max is not None and float(raw_max) > 0 else None
+        except (ValueError, TypeError):
+            max_val = None
+
         if not choices:
-            mod_rows.append([mg_id, mg_name, popup, None, None, None, None])
+            mod_rows.append([mg_id, mg_name, popup, None, None, req_val, max_val])
         else:
             for idx, choice in enumerate(choices):
-                req_qty = choice.get("required_qty")
-                max_qty = choice.get("max_qty")
                 mod_rows.append([
                     mg_id if idx == 0 else None,
                     mg_name if idx == 0 else None,
                     popup if idx == 0 else None,
                     choice.get("name"),
                     float(choice.get("price", 0.0)),
-                    "" if req_qty is None else req_qty,
-                    "" if max_qty is None else max_qty,
+                    req_val if idx == 0 else None,
+                    max_val if idx == 0 else None,
                 ])
 
     # ------------------------------------------------------------------

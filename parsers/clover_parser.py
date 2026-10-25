@@ -360,10 +360,15 @@ class CloverParser(BasePOSParser):
                     "name": group_name,
                     "alt_name": None,
                     "auto_popup": auto_popup,
-                    "min_select": None,
+                    "min_select": self._parse_max_qty(row.get(req_col)),
                     "max_select": self._parse_max_qty(row.get(max_col)),
                     "modifiers": [],
                 }
+            else:
+                if groups[group_name].get("min_select") is None:
+                    groups[group_name]["min_select"] = self._parse_max_qty(row.get(req_col))
+                if groups[group_name].get("max_select") is None:
+                    groups[group_name]["max_select"] = self._parse_max_qty(row.get(max_col))
 
             modifier_name = self.safe_str(row.get(mod_col))
             if modifier_name:

@@ -108,6 +108,72 @@ def run() -> bool:
                 orig_ame["printers"] == round_ame["printers"],
             )
 
+        # Verify Clover Modifier Groups min_select / max_select export
+        import pandas as pd
+        synth_clover_dict = {
+            "system": "Clover",
+            "categories": [{"id": "cat1", "name": "Drinks"}],
+            "modifier_groups": [
+                {
+                    "id": "mg1",
+                    "name": "Temperature",
+                    "auto_popup": True,
+                    "min_select": 1,
+                    "max_select": 1,
+                    "modifiers": [
+                        {"name": "Hot", "price": 0.0},
+                        {"name": "Iced", "price": 0.5},
+                    ],
+                },
+                {
+                    "id": "mg2",
+                    "name": "Toppings",
+                    "auto_popup": False,
+                    "min_select": None,
+                    "max_select": 2,
+                    "modifiers": [
+                        {"name": "Boba", "price": 0.75},
+                        {"name": "Jelly", "price": 0.75},
+                    ],
+                },
+            ],
+            "items": [
+                {
+                    "id": "itm1",
+                    "category": "Drinks",
+                    "name": "Coffee",
+                    "base_price": 3.0,
+                    "cost": 0.5,
+                    "sku": "",
+                    "modifier_groups": ["Temperature", "Toppings"],
+                }
+            ],
+        }
+        synth_export_path = os.path.join(tmp_dir, "synth_clover_minmax.xlsx")
+        export_to_clover_excel(synth_clover_dict, synth_export_path)
+        synth_df = pd.read_excel(synth_export_path, sheet_name="Modifier Groups")
+        all_passed &= _test(
+            "Clover export sets Required Quantity (min=1) on group header row",
+            synth_df.loc[synth_df["Modifier"] == "Hot", "Required Quantity"].iloc[0] == 1,
+        )
+        all_passed &= _test(
+            "Clover export sets Max Quantity (max=1) on group header row",
+            synth_df.loc[synth_df["Modifier"] == "Hot", "Max Quantity"].iloc[0] == 1,
+        )
+        all_passed &= _test(
+            "Clover export leaves Required/Max Quantity blank on continuation row",
+            pd.isna(synth_df.loc[synth_df["Modifier"] == "Iced", "Required Quantity"].iloc[0])
+            and pd.isna(synth_df.loc[synth_df["Modifier"] == "Iced", "Max Quantity"].iloc[0]),
+        )
+        all_passed &= _test(
+            "Clover export leaves Required Quantity blank for optional group (min=None)",
+            pd.isna(synth_df.loc[synth_df["Modifier"] == "Boba", "Required Quantity"].iloc[0]),
+        )
+        all_passed &= _test(
+            "Clover export sets Max Quantity (max=2) for optional group on header row",
+            synth_df.loc[synth_df["Modifier"] == "Boba", "Max Quantity"].iloc[0] == 2,
+        )
+
         # ------------------------------------------------------------------
         # Test Section 2: KwickPOS Round-Trip Verification
         # ------------------------------------------------------------------
