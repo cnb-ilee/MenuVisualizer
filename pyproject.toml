@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "menu-visualizer"
+version = "1.0.0"
+description = "Local POS Menu Audit & Visualizer for Clover and KwickPOS Excel exports"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "Flask>=3.1.0",
+    "Werkzeug>=3.1.0",
+    "Jinja2>=3.1.0",
+    "pandas>=2.2.0",
+    "openpyxl>=3.1.0",
+    "numpy>=2.0.0",
+    "pywebview>=6.0.0",
+]
+
+[project.optional-dependencies]
+build = [
+    "pyinstaller>=6.0.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+menu-visualizer = "menu_visualizer.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+menu_visualizer = [
+    "app/templates/*.html",
+    "app/static/**/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

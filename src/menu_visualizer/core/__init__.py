@@ -1,0 +1,7 @@
+"""
+core package
+"""
+
+from menu_visualizer.core.version import __version__
+
+__all__ = ["__version__"]

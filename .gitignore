@@ -1,0 +1,90 @@
+# =============================================================================
+# Python
+# =============================================================================
+
+# Compiled bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+*.pyd
+
+# =============================================================================
+# Virtual Environments
+# =============================================================================
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python environments
+.venv/
+venv/
+env/
+ENV/
+.env/
+
+# pip / setuptools artifacts
+*.egg
+*.egg-info/
+dist/
+build/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+
+# =============================================================================
+# Project-Specific
+# =============================================================================
+
+# Auto-generated JSON exports (regenerated on each run)
+exports/
+
+# Raw POS Excel import files (contains business data — do not commit)
+imports/
+
+# Temporary / manual test output workbooks
+test_*.xlsx
+
+# =============================================================================
+# OS & Editor
+# =============================================================================
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# VS Code
+.vscode/
+
+# JetBrains IDEs
+.idea/
+
+# =============================================================================
+# Misc
+# =============================================================================
+
+# pytest cache
+.pytest_cache/
+
+# mypy
+.mypy_cache/
+
+# Coverage reports
+htmlcov/
+.coverage
+coverage.xml
+
+# Real POS menu exports used by tests and the .exe build: kept on this PC only, never committed
+reference/*.xlsx

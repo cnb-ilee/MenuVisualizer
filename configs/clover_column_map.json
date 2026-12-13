@@ -1,0 +1,58 @@
+{
+  "sheets": {
+    "items": "Items",
+    "modifiers": "Modifier Groups",
+    "categories": "Categories"
+  },
+  "columns": {
+    "items": {
+      "id": "Clover ID",
+      "name": "Name",
+      "alt_name": "Alternate Name",
+      "price": "Price",
+      "cost": "Cost",
+      "sku": "SKU",
+      "hidden": "Hidden?",
+      "show_on_pos": null,
+      "printers": "Printer Labels",
+      "modifier_groups": "Modifier Groups",
+      "category": "Categories"
+    },
+    "modifiers": {
+      "group_id": "Modifier Group ID",
+      "group_name": "Modifier Group Name",
+      "auto_popup": "Pop up Automatically?",
+      "modifier_name": "Modifier",
+      "price": "Price",
+      "required_qty": "Required Quantity",
+      "max_qty": "Max Quantity"
+    },
+    "categories": {
+      "category_id": "Category ID",
+      "category_name": "Category Name",
+      "subcategory_name": "Subcategory Name",
+      "item_sort_order": "Item Sort Order"
+    }
+  },
+  "unmatched_columns": {
+    "items": [
+      "Description",
+      "Price Type",
+      "Price Unit",
+      "Product Code",
+      "Quantity",
+      "Default tax rates?",
+      "Non-revenue item?",
+      "Tax Rates",
+      "Variant Attribute",
+      "Variant Option"
+    ],
+    "modifiers": [],
+    "categories": []
+  },
+  "warnings": [
+    "[INFO] Field 'show_on_pos' could not be matched (keywords=['show on pos', 'show in pos', 'show on register', 'show in register', 'visible on pos', 'pos visible']). Available candidates: ['Description', 'Price Type', 'Price Unit', 'Product Code', 'Quantity', 'Default tax rates?', 'Non-revenue item?', 'Printer Labels', 'Modifier Groups', 'Categories', 'Tax Rates', 'Variant Attribute', 'Variant Option']"
+  ],
+  "system": "Clover",
+  "updated_at": "2026-12-13T12:08:21.347749"
+}
