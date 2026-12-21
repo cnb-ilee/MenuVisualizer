@@ -1,0 +1,6 @@
+# Spreadsheets the release check may let through (exact paths, one per line).
+# Only list files you have opened and confirmed hold no real merchant or customer data.
+reference/Clover_POS_Export.xlsx       # empty Clover import template (headers only)
+reference/Kwick_POS_Export.xlsx        # empty KwickPOS import template (headers only)
+tests/fixtures/Clover_Test_Menu.xlsx   # made-up test menu
+tests/fixtures/Kwick_Test_Menu.xlsx    # made-up test menu

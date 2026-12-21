@@ -42,6 +42,27 @@ from openpyxl.utils import get_column_letter
 import pandas as pd
 
 
+def _export_id(details: dict[str, Any], node: dict[str, Any], prefix: str, *preferred: Any) -> str:
+    """
+    Choose the ID to write for a node.
+
+    1. An explicit value (edited Clover ID, details['id'], an ID column in extra_fields).
+    2. details['source_id'], the ID as the POS file gave it. It is '' for new rows,
+       which must stay blank on export.
+    3. Only when the node did not come from a POS file: its node ID minus the prefix.
+    """
+    for val in preferred:
+        cleaned = _clean_id(val)
+        if cleaned:
+            return cleaned
+    if "source_id" in details:
+        return _clean_id(details.get("source_id"))
+    raw = _clean_id(node.get("id"))
+    if raw.startswith(prefix):
+        raw = raw[len(prefix):]
+    return _clean_id(raw)
+
+
 def _clean_id(val: Any) -> str:
     """
     Cleans and standardizes an ID value.
@@ -98,10 +119,7 @@ def tree_to_intermediate(tree_data: dict[str, Any]) -> dict[str, Any]:
     for cat_node in tree_data.get("children", []):
         cat_details = cat_node.get("details", {}) or {}
         cat_extra = cat_details.get("extra_fields", {}) or {}
-        cat_id = _clean_id(cat_details.get("id") or cat_extra.get("Category ID") or cat_node.get("id"))
-        if cat_id.startswith("cat_"):
-            cat_id = cat_id[4:]
-        cat_id = _clean_id(cat_id)
+        cat_id = _export_id(cat_details, cat_node, "cat_", cat_details.get("id"), cat_extra.get("Category ID"))
 
         item_sort_order = cat_details.get("item_sort_order")
         if not item_sort_order:
@@ -121,10 +139,11 @@ def tree_to_intermediate(tree_data: dict[str, Any]) -> dict[str, Any]:
             item_details = item_node.get("details", {}) or {}
             extra_fields = dict(item_details.get("extra_fields", {}) or {})
 
-            item_id = _clean_id(item_details.get("clover_id") or item_details.get("id") or extra_fields.get("Clover ID") or extra_fields.get("KwickPOS-ID") or item_node.get("id"))
-            if item_id.startswith("item_"):
-                item_id = item_id[5:]
-            item_id = _clean_id(item_id)
+            item_id = _export_id(
+                item_details, item_node, "item_",
+                item_details.get("clover_id"), item_details.get("id"),
+                extra_fields.get("Clover ID"), extra_fields.get("KwickPOS-ID"),
+            )
 
             # Sync any edited fields into extra_fields for Clover & KwickPOS export
             if "description" in item_details and item_details["description"] is not None:
@@ -158,19 +177,13 @@ def tree_to_intermediate(tree_data: dict[str, Any]) -> dict[str, Any]:
                 # Collect modifier group definition
                 if mg_name not in modifier_groups_map:
                     mg_details = mg_node.get("details", {}) or {}
-                    mg_id = _clean_id(mg_details.get("id") or mg_node.get("id"))
-                    if mg_id.startswith("modgrp_"):
-                        mg_id = mg_id[7:]
-                    mg_id = _clean_id(mg_id)
+                    mg_id = _export_id(mg_details, mg_node, "modgrp_", mg_details.get("id"))
 
                     choices: list[dict[str, Any]] = []
 
                     for mod_node in mg_node.get("children", []):
                         mod_details = mod_node.get("details", {}) or {}
-                        raw_mod_id = _clean_id(mod_details.get("id") or mod_node.get("id"))
-                        if raw_mod_id.startswith("mod_"):
-                            raw_mod_id = raw_mod_id[4:]
-                        raw_mod_id = _clean_id(raw_mod_id)
+                        raw_mod_id = _export_id(mod_details, mod_node, "mod_", mod_details.get("id"))
                         choices.append({
                             "id": raw_mod_id,
                             "name": mod_node.get("name", "Option"),

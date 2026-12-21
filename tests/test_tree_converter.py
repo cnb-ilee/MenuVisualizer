@@ -22,6 +22,9 @@ from menu_visualizer.core.tree_converter import convert_to_tree
 from menu_visualizer.parsers.clover_parser import CloverParser
 from menu_visualizer.parsers.kwick_parser import KwickPOSParser
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import CLOVER_TEST_MENU, KWICK_TEST_MENU, CLOVER_EXPECTED, KWICK_EXPECTED
+
 PASS = "  [PASS]"
 FAIL = "  [FAIL]"
 
@@ -149,67 +152,72 @@ def run():
     results.append(check("Orphan item placed inside category", len(orphan_tree["children"][0]["children"]) == 1))
 
     # ── 3. Real Clover Export Conversion ──────────────────────────────
-    print("\n-- Real Clover POS Conversion --")
+    print("\n-- Clover Test Menu Conversion --")
 
-    clover_ref = os.path.join("reference", "Clover_POS_Export.xlsx")
+    clover_ref = CLOVER_TEST_MENU
+    results.append(check("Clover test menu exists", os.path.exists(clover_ref)))
     if os.path.exists(clover_ref):
         clover_dict = CloverParser().parse(clover_ref)
         clover_tree = convert_to_tree(clover_dict)
+        c_exp = CLOVER_EXPECTED
 
         results.append(check("Clover tree root is valid", clover_tree.get("id") == "root"))
-        results.append(check(f"Clover categories created (got {len(clover_tree['children'])})", len(clover_tree["children"]) >= 16))
+        results.append(check(f"Clover categories created == {c_exp['categories']} (got {len(clover_tree['children'])})", len(clover_tree["children"]) == c_exp["categories"]))
 
         total_clover_items = sum(len(cat["children"]) for cat in clover_tree["children"])
-        results.append(check(f"All 126 Clover items placed in tree (got {total_clover_items})", total_clover_items == 126))
+        results.append(check(f"All {c_exp['items']} Clover items placed in tree (got {total_clover_items})", total_clover_items == c_exp["items"]))
 
-        # Check Americano item in tree
-        americano_item = None
+        spot_name = c_exp["spot_item"]["name"]
+        spot_item = None
         for cat in clover_tree["children"]:
             for item in cat["children"]:
-                if item["name"] == "Americano":
-                    americano_item = item
+                if item["name"] == spot_name:
+                    spot_item = item
                     break
-            if americano_item:
+            if spot_item:
                 break
 
-        results.append(check("Americano found in converted tree", americano_item is not None))
-        if americano_item:
+        results.append(check(f"{spot_name} found in converted tree", spot_item is not None))
+        if spot_item:
+            got_groups = [mg["name"] for mg in spot_item["children"]]
             results.append(check(
-                f"Americano has modifier groups attached (got {len(americano_item['children'])})",
-                len(americano_item["children"]) >= 3
+                f"{spot_name} has its modifier groups attached in order (got {got_groups})",
+                got_groups == c_exp["spot_item"]["modifier_groups"]
             ))
             results.append(check(
                 "Modifier group children are of type 'modifier'",
-                all(m["type"] == NodeType.MODIFIER for mg in americano_item["children"] for m in mg["children"])
+                all(m["type"] == NodeType.MODIFIER for mg in spot_item["children"] for m in mg["children"])
             ))
 
         results.append(check("exports/clover_tree.json exists", os.path.exists("exports/clover_tree.json")))
 
-    # ── 4. Real KwickPOS Export Conversion ────────────────────────────
-    print("\n-- Real KwickPOS Conversion --")
+    # ── 4. KwickPOS Test Menu Conversion ──────────────────────────────
+    print("\n-- KwickPOS Test Menu Conversion --")
 
-    kwick_ref = os.path.join("reference", "Kwick_POS_Export.xlsx")
+    kwick_ref = KWICK_TEST_MENU
+    results.append(check("KwickPOS test menu exists", os.path.exists(kwick_ref)))
     if os.path.exists(kwick_ref):
         kwick_dict = KwickPOSParser().parse(kwick_ref)
         kwick_tree = convert_to_tree(kwick_dict)
+        k_exp = KWICK_EXPECTED
 
         results.append(check("KwickPOS tree root is valid", kwick_tree.get("id") == "root"))
-        results.append(check(f"KwickPOS categories created (got {len(kwick_tree['children'])})", len(kwick_tree["children"]) >= 11))
+        results.append(check(f"KwickPOS categories created == {k_exp['categories']} (got {len(kwick_tree['children'])})", len(kwick_tree["children"]) == k_exp["categories"]))
 
         total_kwick_items = sum(len(cat["children"]) for cat in kwick_tree["children"])
-        results.append(check(f"All 54 KwickPOS items placed in tree (got {total_kwick_items})", total_kwick_items == 54))
+        results.append(check(f"All {k_exp['items']} KwickPOS items placed in tree (got {total_kwick_items})", total_kwick_items == k_exp["items"]))
 
-        # Check Set item with modifier group
+        set_name = k_exp["spot_item"]["name_contains"]
         set_item = None
         for cat in kwick_tree["children"]:
             for item in cat["children"]:
-                if "5줄 세트" in item["name"]:
+                if set_name in item["name"]:
                     set_item = item
                     break
             if set_item:
                 break
 
-        results.append(check("5줄 세트 item found in converted tree", set_item is not None))
+        results.append(check(f"{set_name} item found in converted tree", set_item is not None))
         if set_item:
             results.append(check(
                 f"5줄 세트 has modifier group attached (got {len(set_item['children'])})",

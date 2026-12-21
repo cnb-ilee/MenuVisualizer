@@ -30,7 +30,11 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
 from menu_visualizer.parsers.kwick_parser import KwickPOSParser
 
-EXCEL_FILE = os.path.join("reference", "Kwick_POS_Export.xlsx")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import KWICK_TEST_MENU, KWICK_EXPECTED
+
+EXCEL_FILE = KWICK_TEST_MENU
+EXP = KWICK_EXPECTED
 
 PASS = "  [PASS]"
 FAIL = "  [FAIL]"
@@ -62,7 +66,7 @@ def run():
 
     if not os.path.exists(EXCEL_FILE):
         print(f"\n  [ERROR] File not found: {EXCEL_FILE}")
-        print("  Place the KwickPOS export in the project root and re-run.")
+        print("  Rebuild it with: python tests\\fixtures\\build_test_menus.py")
         sys.exit(1)
 
     parser = KwickPOSParser()
@@ -86,9 +90,9 @@ def run():
     n_mgs   = len(result["modifier_groups"])
     n_items = len(result["items"])
 
-    results.append(check(f"Categories >= 1  (got {n_cats})",     n_cats >= 1))
-    results.append(check(f"Modifier groups >= 1  (got {n_mgs})", n_mgs >= 1))
-    results.append(check(f"Items >= 1  (got {n_items})",         n_items >= 1))
+    results.append(check(f"Categories == {EXP['categories']}  (got {n_cats})",          n_cats == EXP["categories"]))
+    results.append(check(f"Modifier groups == {EXP['modifier_groups']}  (got {n_mgs})", n_mgs == EXP["modifier_groups"]))
+    results.append(check(f"Items == {EXP['items']}  (got {n_items})",                   n_items == EXP["items"]))
 
     # ── HTML entity cleanup ──────────────────────────────────────────────────
 
@@ -241,22 +245,67 @@ def run():
         clean("세트 Set") == "세트 Set"
     ))
 
-    # ── Spot check: 5줄 세트 item ────────────────────────────────────────────
+    # ── Spot check: Korean set item ──────────────────────────────────────────
 
-    print("\n-- Spot Check: '5줄 세트 (5 Rolls Set)' --")
+    spot = EXP["spot_item"]
+    print(f"\n-- Spot Check: '{spot['name_contains']}' --")
     set_item = next(
-        (i for i in result["items"] if "5줄 세트" in i.get("name", "")), None
+        (i for i in result["items"] if spot["name_contains"] in i.get("name", "")), None
     )
-    results.append(check("5줄 세트 item found", set_item is not None))
+    results.append(check(f"{spot['name_contains']} item found", set_item is not None))
     if set_item:
         results.append(check(
-            f"alt_name present  (got '{set_item.get('alt_name')}')",
-            bool(set_item.get("alt_name"))
+            f"alt_name == {spot['alt_name']!r}  (got '{set_item.get('alt_name')}')",
+            set_item.get("alt_name") == spot["alt_name"]
         ))
         results.append(check(
-            f"Has a modifier group  (got {set_item.get('modifier_groups')})",
-            len(set_item.get("modifier_groups", [])) > 0
+            f"modifier groups == {spot['modifier_groups']}  (got {set_item.get('modifier_groups')})",
+            set_item.get("modifier_groups") == spot["modifier_groups"]
         ))
+
+    # ── Modifier group reference forms (';' list, alias, bare ID, ',' list, continuation row) ──
+
+    print("\n-- Modifier Group References in the Test Menu --")
+    by_name = {i["name"]: i for i in result["items"]}
+    for item_name, expected_groups in EXP["item_modifier_groups"].items():
+        got = by_name.get(item_name, {}).get("modifier_groups")
+        results.append(check(f"{item_name} -> {expected_groups}  (got {got})", got == expected_groups))
+
+    # ── Encoded / messy text in the test menu ────────────────────────────────
+
+    print("\n-- Decoded & Trimmed Names --")
+    dec = EXP["decoded_names"]
+    results.append(check(f"Category decoded to {dec['category']!r}", dec["category"] in {c["name"] for c in result["categories"]}))
+    results.append(check(f"Item decoded to {dec['item']!r}", dec["item"] in by_name))
+    results.append(check(f"Modifier group decoded to {dec['modifier_group']!r}", dec["modifier_group"] in all_mg_names))
+    results.append(check(f"Whitespace/newline trimmed to {dec['trimmed_item']!r}", dec["trimmed_item"] in by_name))
+    results.append(check(
+        "Items in an encoded category name still land in the decoded category",
+        all(i["category"] == dec["category"] for i in result["items"] if i["name"] in ("Crispy Wumbo Bits", dec["item"]))
+    ))
+    variable = by_name.get(EXP["variable_price_item"], {})
+    results.append(check(
+        f"Unit 'Ask Price' maps to Price Type 'Variable'  ({EXP['variable_price_item']})",
+        variable.get("extra_fields", {}).get("Price Type") == "Variable"
+    ))
+    not_taxable = by_name.get("Crispy Wumbo Bits", {})
+    results.append(check("Taxable 'N' parses as not taxable", not_taxable.get("taxable") is False))
+    not_disc = by_name.get("Free Pickle Cup", {})
+    results.append(check("Discountable 'N' parses as not discountable", not_disc.get("discountable") is False))
+    topping = next((g for g in result["modifier_groups"] if g["name"] == "Topping Pile"), {})
+    results.append(check("Max 0 is treated as no limit (max_select None)", topping.get("max_select") is None))
+    nm = EXP["none_modifier"]
+    nm_grp = next((g for g in result["modifier_groups"] if g["name"] == nm["group"]), {})
+    nm_got = [m["name"] for m in nm_grp.get("modifiers", [])]
+    results.append(check(f"Modifier named 'None' is kept  ({nm['group']}: {nm_got})", nm_got == nm["modifiers"]))
+    tc = EXP["text_code"]
+    tc_got = by_name.get(tc["item"], {}).get(tc["field"])
+    results.append(check(f"Short name keeps leading zeros  (got {tc_got!r})", tc_got == tc["value"]))
+    heat = next((g for g in result["modifier_groups"] if g["name"] == "Heat Level"), {})
+    results.append(check(
+        f"Group with name on first row only keeps all 3 options  (got {len(heat.get('modifiers', []))})",
+        len(heat.get("modifiers", [])) == 3
+    ))
 
     # ── Multiple Modifier Groups for Single Item ─────────────────────────────
 
@@ -406,59 +455,14 @@ def run():
         detail=f"got {parsed_gid_items[0]['modifier_groups'] if parsed_gid_items else 'None'}"
     ))
 
-    # Real-world import check if test file HelloWings_KwickPOS.xlsx is present in imports
-    hellowings_file = os.path.join(os.path.dirname(__file__), "..", "imports", "20261024_170708_HelloWings_KwickPOS.xlsx")
-    if os.path.exists(hellowings_file):
-        hw_result = parser.parse(hellowings_file, force_detect=True)
-        results.append(check(
-            "HelloWings import: 16 modifier groups parsed",
-            len(hw_result["modifier_groups"]) == 16,
-            detail=f"got {len(hw_result['modifier_groups'])}"
-        ))
-        hw_wings = next((i for i in hw_result["items"] if i.get("name") == "Chicken Wings 6 pcs"), None)
-        results.append(check(
-            "HelloWings import: 'Chicken Wings 6 pcs' resolves 'Group 1' & 'Group 3'",
-            hw_wings is not None and hw_wings.get("modifier_groups") == ["Chicken Style", "Chicken Flavor", "Chicken Sides"],
-            detail=f"got {hw_wings.get('modifier_groups') if hw_wings else 'None'}"
-        ))
-        hw_tree = convert_to_tree(hw_result, auto_export=False)
-        hw_tree_wings = None
-        for cat in hw_tree.get("children", []):
-            for itm in cat.get("children", []):
-                if itm.get("name") == "Chicken Wings 6 pcs":
-                    hw_tree_wings = itm
-                    break
-        hw_tree_mgs = [mg["name"] for mg in hw_tree_wings.get("children", [])] if hw_tree_wings else []
-        results.append(check(
-            "HelloWings tree: 'Chicken Wings 6 pcs' has all 3 modifier groups attached",
-            hw_tree_mgs == ["Chicken Style", "Chicken Flavor", "Chicken Sides"],
-            detail=f"got {hw_tree_mgs}"
-        ))
-
-    # Real-world import check if test file kwickpos_3.xlsx is present in imports
-    real_import_file = os.path.join(os.path.dirname(__file__), "..", "imports", "20261022_171249_kwickpos_3.xlsx")
-    if os.path.exists(real_import_file):
-        real_result = parser.parse(real_import_file)
-        fam_meal = next((i for i in real_result["items"] if i.get("name") == "FAMILY MEAL FOR 2"), None)
-        results.append(check(
-            "Real KwickPOS import: 'FAMILY MEAL FOR 2' has 4 modifier groups",
-            fam_meal is not None and len(fam_meal.get("modifier_groups", [])) == 4,
-            detail=f"got {fam_meal.get('modifier_groups') if fam_meal else 'Item not found'}"
-        ))
-
-        # Check conversion to tree
-        real_tree = convert_to_tree(real_result, auto_export=False)
-        fam_tree_node = None
-        for cat in real_tree.get("children", []):
-            for itm in cat.get("children", []):
-                if itm.get("name") == "FAMILY MEAL FOR 2":
-                    fam_tree_node = itm
-                    break
-        results.append(check(
-            "Real KwickPOS tree: 'FAMILY MEAL FOR 2' has 4 modifier group child nodes",
-            fam_tree_node is not None and len(fam_tree_node.get("children", [])) == 4,
-            detail=f"got {len(fam_tree_node.get('children', [])) if fam_tree_node else 'None'}"
-        ))
+    # Tree check on the test menu: every resolved group is attached as a child node
+    print("\n-- Test Menu Tree: Modifier Groups Attached --")
+    menu_tree = convert_to_tree(result, auto_export=False)
+    tree_items = {itm.get("name"): itm for cat in menu_tree.get("children", []) for itm in cat.get("children", [])}
+    for item_name, expected_groups in EXP["item_modifier_groups"].items():
+        node = tree_items.get(item_name)
+        got = [mg["name"] for mg in node.get("children", [])] if node else None
+        results.append(check(f"Tree: {item_name} has {expected_groups}  (got {got})", got == expected_groups))
 
     # ── Summary ──────────────────────────────────────────────────────────────
 

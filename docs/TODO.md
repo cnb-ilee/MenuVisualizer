@@ -187,4 +187,4 @@ This document outlines upcoming feature enhancements and architectural standards
 | **TODO-6** | Stage 6 | Reverse Excel exporters (Tree JSON ➔ Clover/KwickPOS Excel) | `src/menu_visualizer/core/excel_exporter.py` | ✅ Complete |
 | **TODO-7** | Stage 3 | Search filter focus retention & selection persistence across search resets | `src/menu_visualizer/app/static/js/tree.js`, `styles.css` | ✅ Complete |
 | **TODO-8** | Stage 2 / 3 | Visual strikethrough for inactive items ("Show on POS: No") and empty nodes | `src/menu_visualizer/core/tree_converter.py`, `tree.js`, `styles.css` | ✅ Complete |
-| **TODO-9** | Packaging | Standard `src/menu_visualizer/` layout, `pyproject.toml` CLI, `menu-ai-converter` skill | `pyproject.toml`, `.agents/skills/menu-ai-converter/SKILL.md` | ✅ Complete |
+| **TODO-9** | Packaging | Standard `src/menu_visualizer/` layout, `pyproject.toml` CLI (the `menu-ai-converter` skill now lives in CompanyAISkills) | `pyproject.toml` | ✅ Complete |

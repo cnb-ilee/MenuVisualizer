@@ -158,9 +158,11 @@ MenuVisualizer/
 │   ├── test_kwick_parser.py        # Tests for KwickPOSParser
 │   ├── test_schema.py              # Tests for core/schema.py
 │   ├── test_tree_converter.py      # Tests for core/tree_converter.py
-│   └── test_vendor_detector.py     # Tests for vendor_detector.py
+│   ├── test_vendor_detector.py     # Tests for vendor_detector.py
+│   ├── fixture_menus.py            # Paths + expected counts for the test menus
+│   └── fixtures/                   # Made-up Clover/KwickPOS test menus (build_test_menus.py)
 │
-├── reference/                      # POS reference Excel exports (local only, git-ignored)
+├── reference/                      # Empty Clover/KwickPOS import templates used for exports (no menu data)
 │   ├── Clover_POS_Export.xlsx
 │   └── Kwick_POS_Export.xlsx
 ├── exports/                        # Auto-generated JSON trees (git-ignored)
@@ -168,18 +170,14 @@ MenuVisualizer/
 │
 ├── MenuVisualizer.spec             # PyInstaller standalone .exe build spec
 │
-├── .agents/                        # Workspace-level agent rules and skills
-│   ├── rules/
-│   └── skills/
-│       └── menu-ai-converter/      # Standalone Antigravity skill for AI menu digitization
-│           └── SKILL.md
+├── .agents/                        # Workspace-level agent rules
+│   └── rules/
 ├── docs/                           # Architecture notes, specs, guides, and ADRs
 │   ├── AGENDA.md
+│   ├── JSON_IMPORT_FORMAT.md       # Menu tree JSON accepted by Upload (e.g. AI-made menus)
 │   ├── MANUAL_TESTING_GUIDE.md
-│   ├── MENU_AI_CONVERTER_GUIDE.md
 │   ├── TEST_DOCUMENTATION.md
-│   ├── TODO.md
-│   └── VISION_MENU_INGESTION.md
+│   └── TODO.md
 ├── .env.example                    # Optional environment variable template
 ├── .gitignore
 ├── pyproject.toml                  # Package metadata, dependencies & CLI entrypoints
@@ -400,9 +398,9 @@ tree = convert_to_tree(pos_dict)
 tree = run_audit(tree)
 ```
 
-### AI Menu Digitization Skill (`menu-ai-converter`)
+### Menus from photos or PDFs (AI)
 
-The AI menu digitization workflow from [`docs/MENU_AI_CONVERTER_GUIDE.md`](docs/MENU_AI_CONVERTER_GUIDE.md) is packaged as a standalone Antigravity skill at [`.agents/skills/menu-ai-converter/SKILL.md`](.agents/skills/menu-ai-converter/SKILL.md) (and linked globally at `%USERPROFILE%\.agents\skills\menu-ai-converter`). Use it to convert unstructured menu PDFs or photos into MenuVisualizer's 4-tier JSON format.
+To turn a printed menu, PDF or ordering page into a menu MenuVisualizer can load, use the `menu-ai-converter` skill in the **CompanyAISkills** repository. It also has a single-file web version for browser AI chats. Upload the `.json` it produces; the format is described in [`docs/JSON_IMPORT_FORMAT.md`](docs/JSON_IMPORT_FORMAT.md).
 
 ---
 

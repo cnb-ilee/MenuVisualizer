@@ -9,10 +9,8 @@ WHAT THIS TESTS:
 1. CloverParser extracts 'item_sort_order' for each category from the Categories sheet.
 2. The converted 4-tier tree (convert_to_tree) orders category item children according
    to the declared Item Sort Order.
-3. Specific verification on real Clover POS categories:
-   - 'Basic Coffee': ['Americano', 'Cold Brew', 'Decaf', 'Espresso', 'Add Shot']
-   - 'Latte': ['Café Latte', 'Cappuccino', 'Korean Mix Coffee', 'Extra Shot']
-   - 'Slush', 'Smoothie', 'Tea', 'Taiyaki', etc.
+3. Verification on the made-up Clover test menu (tests/fixtures/Clover_Test_Menu.xlsx),
+   whose Items sheet lists items in a different order from the Categories sheet.
 4. Synthetic isolated test: verifies items provided out-of-order are sorted deterministically
    to match the category's declared item_sort_order.
 
@@ -36,7 +34,12 @@ from menu_visualizer.parsers.clover_parser import CloverParser
 from menu_visualizer.core.tree_converter import convert_to_tree
 import pandas as pd
 
-CLOVER_PATH = os.path.join("reference", "Clover_POS_Export.xlsx")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import CLOVER_TEST_MENU, CLOVER_EXPECTED
+
+CLOVER_PATH = CLOVER_TEST_MENU
+EXPECTED_ORDERS: dict[str, list[str]] = CLOVER_EXPECTED["sort_orders"]
+FIRST_CATEGORY = next(iter(EXPECTED_ORDERS))
 
 
 class TestCloverSortOrder(unittest.TestCase):
@@ -63,54 +66,33 @@ class TestCloverSortOrder(unittest.TestCase):
     def test_parser_extracts_item_sort_order(self):
         """Verify CloverParser attaches item_sort_order list to parsed categories."""
         categories = self.pos_dict.get("categories", [])
-        self.assertGreater(len(categories), 0)
+        self.assertEqual(len(categories), len(EXPECTED_ORDERS))
 
-        basic_coffee = next((c for c in categories if c["name"] == "Basic Coffee"), None)
-        self.assertIsNotNone(basic_coffee, "Basic Coffee category must exist")
-        self.assertIn("item_sort_order", basic_coffee)
+        for cat_name, expected in EXPECTED_ORDERS.items():
+            with self.subTest(category=cat_name):
+                cat = next((c for c in categories if c["name"] == cat_name), None)
+                self.assertIsNotNone(cat, f"{cat_name} category must exist")
+                self.assertEqual(cat.get("item_sort_order"), expected)
 
-        expected = ["Americano", "Cold Brew", "Decaf", "Espresso", "Add Shot"]
-        self.assertEqual(basic_coffee["item_sort_order"], expected)
+    def test_items_sheet_order_differs_from_sort_order(self):
+        """Guard: the test menu must list items out of order, or the re-sort is not really tested."""
+        parsed_order = [i["name"] for i in self.pos_dict["items"] if i["category"] == FIRST_CATEGORY]
+        self.assertNotEqual(parsed_order, EXPECTED_ORDERS[FIRST_CATEGORY])
 
-    def test_basic_coffee_tree_item_order(self):
-        """Verify Basic Coffee items in tree match declared Categories sort order."""
-        basic_coffee_node = next(
-            (c for c in self.tree["children"] if c["name"] == "Basic Coffee"), None
-        )
-        self.assertIsNotNone(basic_coffee_node)
+    def test_first_category_tree_item_order(self):
+        """Verify the first category's items in the tree exactly match the declared sort order."""
+        node = next((c for c in self.tree["children"] if c["name"] == FIRST_CATEGORY), None)
+        self.assertIsNotNone(node)
+        item_names = [i["name"] for i in node["children"]]
+        self.assertEqual(item_names, EXPECTED_ORDERS[FIRST_CATEGORY])
 
-        item_names = [i["name"] for i in basic_coffee_node["children"]]
-        expected_sequence = ["Americano", "Cold Brew", "Decaf", "Espresso", "Add Shot"]
-
-        # Verify each expected item appears in the exact relative sequence
-        indices = [item_names.index(name) for name in expected_sequence if name in item_names]
-        self.assertEqual(len(indices), len(expected_sequence), "All 5 expected coffee items must be present")
-        self.assertEqual(indices, sorted(indices), f"Items must be in order: {expected_sequence}, got: {item_names}")
-
-        # The first 5 items should strictly be the 5 sorted items in order
-        self.assertEqual(item_names[:5], expected_sequence)
-
-    def test_latte_tree_item_order(self):
-        """Verify Latte items in tree follow Categories sheet sort order."""
-        latte_node = next(
-            (c for c in self.tree["children"] if c["name"] == "Latte"), None
-        )
-        self.assertIsNotNone(latte_node)
-
-        item_names = [i["name"] for i in latte_node["children"]]
-        # In ground truth, Latte has 4 items
-        expected = self.ground_truth_orders.get("Latte", [])
-        self.assertGreaterEqual(len(expected), 4)
-
-        # Check relative ordering of items
-        indices = [item_names.index(name) for name in expected if name in item_names]
-        self.assertEqual(indices, sorted(indices), f"Latte items must follow order {expected}, got {item_names}")
+    def test_ground_truth_matches_expected(self):
+        """Verify the raw Categories sheet holds the sort orders the generator wrote."""
+        self.assertEqual(self.ground_truth_orders, EXPECTED_ORDERS)
 
     def test_multiple_categories_relative_sort_orders(self):
         """Verify all populated categories preserve relative sort order from Categories sheet."""
-        test_categories = ["Slush", "Smoothie", "Tea", "Taiyaki", "Croffle"]
-
-        for cat_name in test_categories:
+        for cat_name in EXPECTED_ORDERS:
             with self.subTest(category=cat_name):
                 expected_order = self.ground_truth_orders.get(cat_name, [])
                 if not expected_order:

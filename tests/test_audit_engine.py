@@ -42,6 +42,9 @@ from menu_visualizer.parsers.clover_parser import CloverParser
 from menu_visualizer.parsers.kwick_parser import KwickPOSParser
 from menu_visualizer.core.tree_converter import convert_to_tree
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import CLOVER_TEST_MENU, KWICK_TEST_MENU, CLOVER_EXPECTED, KWICK_EXPECTED
+
 PASS = "  [PASS]"
 FAIL = "  [FAIL]"
 
@@ -276,23 +279,32 @@ def run():
     results.append(check("total_issues >= 2", summary.get("total_issues", 0) >= 2, f"got {summary.get('total_issues')}"))
 
     # ── 9. Real Clover & KwickPOS Verification ────────────────────────
-    print("\n-- Real POS Audit Verification --")
+    print("\n-- Test Menu Audit Verification --")
 
-    clover_raw = CloverParser().parse(os.path.join("reference", "Clover_POS_Export.xlsx"))
+    c_exp = CLOVER_EXPECTED
+    clover_raw = CloverParser().parse(CLOVER_TEST_MENU)
     clover_tree = convert_to_tree(clover_raw, auto_export=False)
     clover_summary = clover_tree.get("details", {}).get("audit_summary", {})
+    c_counts = clover_summary.get("issue_counts", {})
 
-    results.append(check("Real Clover tree has audit_summary", bool(clover_summary)))
-    results.append(check("Clover items audited == 126", clover_summary.get("items_audited") == 126, f"got {clover_summary.get('items_audited')}"))
-    results.append(check("Clover export flags unrouted items (6 found)", clover_summary.get("issue_counts", {}).get("MISSING_PRINTER_ROUTING", 0) == 6))
-    print(f"         Clover audit findings: {clover_summary.get('issue_counts', {})}")
+    results.append(check("Clover test menu tree has audit_summary", bool(clover_summary)))
+    results.append(check(f"Clover items audited == {c_exp['items']}", clover_summary.get("items_audited") == c_exp["items"], f"got {clover_summary.get('items_audited')}"))
+    results.append(check(f"Clover flags unrouted items ({c_exp['items_with_no_printer']} expected)", c_counts.get("MISSING_PRINTER_ROUTING", 0) == c_exp["items_with_no_printer"], f"got {c_counts.get('MISSING_PRINTER_ROUTING', 0)}"))
+    results.append(check(f"Clover flags price outliers ({c_exp['price_anomalies']} expected)", c_counts.get("POTENTIAL_PRICE_ANOMALY", 0) == c_exp["price_anomalies"], f"got {c_counts.get('POTENTIAL_PRICE_ANOMALY', 0)}"))
+    results.append(check(f"Clover flags combo without modifiers ({c_exp['possible_missing_modifiers']} expected)", c_counts.get("POSSIBLE_MISSING_MODIFIERS", 0) == c_exp["possible_missing_modifiers"], f"got {c_counts.get('POSSIBLE_MISSING_MODIFIERS', 0)}"))
+    results.append(check(f"Clover flags modifiers priced above their item ({c_exp['modifier_exceeds_base_price']} expected)", c_counts.get("MODIFIER_EXCEEDS_BASE_PRICE", 0) == c_exp["modifier_exceeds_base_price"], f"got {c_counts.get('MODIFIER_EXCEEDS_BASE_PRICE', 0)}"))
+    print(f"         Clover audit findings: {c_counts}")
 
-    kwick_raw = KwickPOSParser().parse(os.path.join("reference", "Kwick_POS_Export.xlsx"))
+    k_exp = KWICK_EXPECTED
+    kwick_raw = KwickPOSParser().parse(KWICK_TEST_MENU)
     kwick_tree = convert_to_tree(kwick_raw, auto_export=False)
     kwick_summary = kwick_tree.get("details", {}).get("audit_summary", {})
+    k_counts = kwick_summary.get("issue_counts", {})
 
-    results.append(check("Real KwickPOS tree has audit_summary", bool(kwick_summary)))
-    results.append(check("KwickPOS items audited == 54", kwick_summary.get("items_audited") == 54, f"got {kwick_summary.get('items_audited')}"))
+    results.append(check("KwickPOS test menu tree has audit_summary", bool(kwick_summary)))
+    results.append(check(f"KwickPOS items audited == {k_exp['items']}", kwick_summary.get("items_audited") == k_exp["items"], f"got {kwick_summary.get('items_audited')}"))
+    results.append(check(f"KwickPOS flags price outliers ({k_exp['price_anomalies']} expected)", k_counts.get("POTENTIAL_PRICE_ANOMALY", 0) == k_exp["price_anomalies"], f"got {k_counts.get('POTENTIAL_PRICE_ANOMALY', 0)}"))
+    results.append(check(f"KwickPOS flags set without modifiers ({k_exp['possible_missing_modifiers']} expected)", k_counts.get("POSSIBLE_MISSING_MODIFIERS", 0) == k_exp["possible_missing_modifiers"], f"got {k_counts.get('POSSIBLE_MISSING_MODIFIERS', 0)}"))
     results.append(check("KwickPOS suppresses false-positive MISSING_PRINTER_ROUTING", "MISSING_PRINTER_ROUTING" not in kwick_summary.get("issue_counts", {})))
     print(f"         KwickPOS audit findings: {kwick_summary.get('issue_counts', {})}")
 

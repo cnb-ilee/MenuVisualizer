@@ -19,6 +19,9 @@ added_files = [
     ('configs', 'configs'),
     ('reference/Clover_POS_Export.xlsx', 'reference'),
     ('reference/Kwick_POS_Export.xlsx', 'reference'),
+    # Made-up test menus, used only by the --samples / --demo mode
+    ('tests/fixtures/Clover_Test_Menu.xlsx', 'tests/fixtures'),
+    ('tests/fixtures/Kwick_Test_Menu.xlsx', 'tests/fixtures'),
 ]
 
 hidden_imports = [

@@ -34,7 +34,7 @@ This guide provides a comprehensive checklist and step-by-step instructions for 
 | **11** | **Excel Ingestion** | Clover POS (`.xlsx`) drag & drop and auto-detection | [ ] |
 | **12** | **Excel Ingestion** | KwickPOS (`.xlsx`) drag & drop and auto-detection | [ ] |
 | **13** | **Export Engine** | Dual Pricing price sheet Excel download | [ ] |
-| **14** | **Storage Maintenance** | Auto-cleanup of imports/exports older than 1 month upon exit | [ ] |
+| **14** | **Storage Maintenance** | Auto-cleanup of imports/exports older than 7 days at start and exit | [ ] |
 | **15** | **Automated Suite** | Full 11-suite automated test pass (`tests/run_all.py`) | [ ] |
 
 ---
@@ -161,12 +161,13 @@ This guide provides a comprehensive checklist and step-by-step instructions for 
 
 ---
 
-### Test 10: Automatic Storage Maintenance (1-Month File Purge)
-* **Objective:** Verify that old uploaded import files and generated export files older than 30 days are automatically deleted upon application exit.
+### Test 10: Automatic Storage Maintenance (7-Day File Purge)
+* **Objective:** Verify that old uploaded import files and generated export files older than 7 days (or `--keep-days` / `MENU_VISUALIZER_KEEP_DAYS`) are automatically deleted when the application starts and when it exits.
 * **Steps:**
   1. Inspect `imports/` and `exports/`.
-  2. Any file with a timestamp / modification time older than 30 days is automatically purged when the desktop window is closed or the process terminates.
-  3. Recent files (younger than 30 days) are safely preserved.
+  2. Any file with a modification time older than 7 days is purged when the app starts, and again when the desktop window is closed.
+  3. Recent files (younger than 7 days) are safely preserved.
+  4. Start with `--keep-days 3` (or set `MENU_VISUALIZER_KEEP_DAYS=3`): files older than 3 days are purged at start.
 * **Verification Command:**
   ```powershell
   .\.venv\Scripts\python.exe tests/test_cleanup.py
@@ -213,6 +214,6 @@ This guide provides a comprehensive checklist and step-by-step instructions for 
 | `MenuSamples/daon_kitchen_tree.json` | Ready-to-import canonical 4-tier JSON tree |
 | `MenuSamples/Daon_Kitchen_Page1.jpg` | High-resolution image scan of DaOn Kitchen Page 1 |
 | `MenuSamples/Daon_Kitchen_Page2.jpg` | High-resolution image scan of DaOn Kitchen Page 2 |
-| [`reference/Clover_POS_Export.xlsx`](../reference/Clover_POS_Export.xlsx) | Standard multi-sheet Clover POS export |
-| [`reference/Kwick_POS_Export.xlsx`](../reference/Kwick_POS_Export.xlsx) | Standard multi-sheet KwickPOS export |
-| [`docs/MENU_AI_CONVERTER_GUIDE.md`](MENU_AI_CONVERTER_GUIDE.md) | AI Prompts & 4-phase digitization reference |
+| [`tests/fixtures/Clover_Test_Menu.xlsx`](../tests/fixtures/Clover_Test_Menu.xlsx) | Made-up Clover menu covering the import edge cases |
+| [`tests/fixtures/Kwick_Test_Menu.xlsx`](../tests/fixtures/Kwick_Test_Menu.xlsx) | Made-up KwickPOS menu covering the import edge cases |
+| [`docs/JSON_IMPORT_FORMAT.md`](JSON_IMPORT_FORMAT.md) | Menu tree JSON format accepted by Upload |

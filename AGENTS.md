@@ -31,8 +31,9 @@ A local, modular POS Menu Audit & Visualizer tool that transforms messy POS Exce
 - `src/menu_visualizer/core/` — Stage 2: Tree conversion, audit, and export logic (`schema.py`, `tree_converter.py`, `audit_engine.py`, `excel_exporter.py`, `cleanup.py`, `version.py`)
 - `src/menu_visualizer/app/` — Stage 3: Flask web visualizer (`app.py`, `templates/`, `static/`)
 - `configs/` — Auto-detected column & sheet mappings (JSON)
-- `reference/` — POS reference Excel exports (`Clover_POS_Export.xlsx`, `Kwick_POS_Export.xlsx`) used by tests and the `.exe` build. They are real menu data, so they are git-ignored and kept on the developer PC only; copy them in before running tests or building.
+- `reference/` — Empty vendor import templates (`Clover_POS_Export.xlsx`, `Kwick_POS_Export.xlsx`): instructions and header rows only, no menu rows. The Excel exporter copies them for Clover/KwickPOS exports and the `.exe` bundles them. Keep them empty — never paste a real menu into them.
 - `tests/` — Automated test suites (`run_all.py`)
+- `tests/fixtures/` — Made-up Clover and KwickPOS test menus (`Clover_Test_Menu.xlsx`, `Kwick_Test_Menu.xlsx`) and `expected_counts.json`, built from the empty templates by `build_test_menus.py`. Tests and the `--samples` mode use them. Use invented names only — never copy a real merchant menu into them. To change a case, edit `build_test_menus.py`, re-run it, then run `tests\run_all.py`.
 - `docs/` — Architecture notes, specs, guides, and decisions
 - `.agents/` — Workspace-level agent rules and skills
 
