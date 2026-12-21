@@ -63,9 +63,8 @@ BASE_DIR = BUNDLE_DIR
 EXPORTS_DIR = os.path.join(DATA_DIR, "exports")
 IMPORTS_DIR = os.path.join(DATA_DIR, "imports")
 
-# Register cleanup handler to purge imports/exports older than 1 month upon process termination
-from menu_visualizer.core.cleanup import register_exit_cleanup
-register_exit_cleanup([IMPORTS_DIR, EXPORTS_DIR])
+# Old files in IMPORTS_DIR / EXPORTS_DIR are cleared by core.cleanup.start_cleanup(),
+# called by the launchers (main.py, and __main__ below) at start and at exit.
 
 app = Flask(
     __name__,
@@ -73,29 +72,30 @@ app = Flask(
     static_folder=_STATIC_DIR,
 )
 
-# Registered sample POS files (loaded only for testing & development)
+# Registered sample POS files (loaded only for testing & development).
+# These are the made-up test menus in tests/fixtures/ (no real merchant data).
 SAMPLE_SYSTEM_REGISTRY: dict[str, dict[str, Any]] = {
     "clover": {
         "name": "Clover POS",
         "parser_class": CloverParser,
-        "default_filename": "Clover_POS_Export.xlsx",
+        "default_filename": "Clover_Test_Menu.xlsx",
         "tree_filename": "clover_tree.json",
         "vendor": "clover",
         "display_name": "Clover POS",
         "is_uploaded": False,
         "is_sample": True,
-        "original_filename": "Clover_POS_Export.xlsx",
+        "original_filename": "Clover_Test_Menu.xlsx",
     },
     "kwickpos": {
         "name": "KwickPOS",
         "parser_class": KwickPOSParser,
-        "default_filename": "Kwick_POS_Export.xlsx",
+        "default_filename": "Kwick_Test_Menu.xlsx",
         "tree_filename": "kwickpos_tree.json",
         "vendor": "kwickpos",
         "display_name": "KwickPOS",
         "is_uploaded": False,
         "is_sample": True,
-        "original_filename": "Kwick_POS_Export.xlsx",
+        "original_filename": "Kwick_Test_Menu.xlsx",
     },
 }
 
@@ -228,9 +228,11 @@ def get_active_registry() -> dict[str, dict[str, Any]]:
 
 
 def _find_excel_file(filename: str) -> str | None:
-    """Look for the Excel file in imports/, reference/, or the project root."""
+    """Look for the Excel file in imports/, tests/fixtures/, reference/, or the project root."""
     paths_to_check = [
         os.path.join(IMPORTS_DIR, filename),
+        os.path.join(BUNDLE_DIR, "tests", "fixtures", filename),
+        os.path.join(DATA_DIR, "tests", "fixtures", filename),
         os.path.join(BUNDLE_DIR, "reference", filename),
         os.path.join(DATA_DIR, "reference", filename),
         os.path.join(DATA_DIR, filename),
@@ -383,6 +385,108 @@ def refresh_tree(system_id: str):
         })
     except Exception as exc:
         return jsonify({"error": f"Refresh failed: {exc}"}), 500
+
+
+# ----------------------------------------------------------------------
+# Live JSON mode (--live)
+# ----------------------------------------------------------------------
+# An outside tool (e.g. the menu-ai-converter skill) writes the absolute
+# path of a menu tree JSON into live/current_menu.txt next to the app.
+# The page polls /api/live/status and reloads the menu whenever that path
+# or the file's modification time changes, so edits show up on their own.
+LIVE_SYSTEM_ID = "live_menu"
+LIVE_POINTER_PATH = os.path.join(DATA_DIR, "live", "current_menu.txt")
+
+
+def _live_target() -> str | None:
+    """Return the JSON path named in the live pointer file, if any."""
+    if not app.config.get("LIVE_MODE"):
+        return None
+    try:
+        with open(LIVE_POINTER_PATH, "r", encoding="utf-8-sig") as f:
+            target = f.read().strip().strip('"')
+    except OSError:
+        return None
+    return target or None
+
+
+@app.route("/api/live/status", methods=["GET"])
+def live_status():
+    """Report the watched JSON file and its modification time."""
+    target = _live_target()
+    if not target:
+        return jsonify({"active": False})
+    try:
+        stat = os.stat(target)
+    except OSError:
+        return jsonify({"active": True, "path": target, "exists": False})
+    return jsonify({
+        "active": True,
+        "path": target,
+        "exists": True,
+        "mtime": stat.st_mtime,
+        "size": stat.st_size,
+    })
+
+
+@app.route("/api/live/load", methods=["POST"])
+def live_load():
+    """Read the watched JSON file, normalize and audit it, and return the tree."""
+    target = _live_target()
+    if not target:
+        return jsonify({"error": "Live mode is not active."}), 404
+    try:
+        mtime = os.stat(target).st_mtime
+        with open(target, "r", encoding="utf-8-sig") as f:
+            tree_data = json.load(f)
+    except FileNotFoundError:
+        return jsonify({"error": f"Live menu file not found: {target}"}), 404
+    except json.JSONDecodeError as exc:
+        return jsonify({
+            "error": f"JSON error in {os.path.basename(target)} at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+        }), 400
+    except Exception as exc:
+        return jsonify({"error": f"Failed to read live menu: {exc}"}), 500
+
+    if not isinstance(tree_data, dict) or "children" not in tree_data:
+        return jsonify({
+            "error": "Invalid Menu Tree JSON: root object must be a dictionary with a 'children' array."
+        }), 400
+
+    tree_data = normalize_menu_tree(tree_data)
+    try:
+        tree_data = run_audit(tree_data)
+    except Exception:
+        pass
+
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    tree_filename = f"{LIVE_SYSTEM_ID}_tree.json"
+    with open(os.path.join(EXPORTS_DIR, tree_filename), "w", encoding="utf-8") as f:
+        json.dump(tree_data, f, indent=2, ensure_ascii=False)
+
+    original_filename = os.path.basename(target)
+    menu_title = tree_data.get("name") or os.path.splitext(original_filename)[0]
+    SYSTEM_REGISTRY[LIVE_SYSTEM_ID] = {
+        "name": f"{menu_title} ({original_filename}) [live]",
+        "parser_class": None,
+        "default_filename": tree_filename,
+        "tree_filename": tree_filename,
+        "vendor": "json",
+        "display_name": menu_title,
+        "original_filename": original_filename,
+        "is_uploaded": True,
+    }
+
+    return jsonify({
+        "success": True,
+        "system_id": LIVE_SYSTEM_ID,
+        "vendor": "json",
+        "vendor_name": menu_title,
+        "filename": original_filename,
+        "path": target,
+        "mtime": mtime,
+        "tree": tree_data,
+    })
 
 
 @app.route("/api/upload", methods=["POST"])
@@ -708,6 +812,8 @@ if __name__ == "__main__":
     # Ensure export directory exists
     os.makedirs(EXPORTS_DIR, exist_ok=True)
     os.makedirs(IMPORTS_DIR, exist_ok=True)
+    from menu_visualizer.core.cleanup import start_cleanup
+    start_cleanup([IMPORTS_DIR, EXPORTS_DIR])
     print("=" * 60)
     print("POS MENU VISUALIZER & AUDIT TOOL")
     if should_load_samples():

@@ -37,6 +37,9 @@ from menu_visualizer.parsers.clover_parser import CloverParser
 from menu_visualizer.parsers.kwick_parser import KwickPOSParser
 from menu_visualizer.core.tree_converter import convert_to_tree
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import CLOVER_TEST_MENU, KWICK_TEST_MENU, CLOVER_EXPECTED, KWICK_EXPECTED
+
 PASS = "[PASS]"
 FAIL = "[FAIL]"
 
@@ -57,8 +60,10 @@ def run() -> bool:
 
     all_passed = True
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    clover_source = os.path.join(base_dir, "reference", "Clover_POS_Export.xlsx")
-    kwick_source = os.path.join(base_dir, "reference", "Kwick_POS_Export.xlsx")
+    clover_source = CLOVER_TEST_MENU
+    kwick_source = KWICK_TEST_MENU
+    clover_spot = CLOVER_EXPECTED["spot_item"]["name"]
+    kwick_spot = KWICK_EXPECTED["spot_item"]["name_contains"]
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
         # ------------------------------------------------------------------
@@ -91,24 +96,64 @@ def run() -> bool:
             len(orig_clover_dict["modifier_groups"]) == len(roundtrip_clover_dict["modifier_groups"]),
         )
 
-        # Verify specific item integrity (Americano with multiple modifier groups & printers)
-        orig_ame = next((i for i in orig_clover_dict["items"] if i["name"] == "Americano"), None)
-        round_ame = next((i for i in roundtrip_clover_dict["items"] if i["name"] == "Americano"), None)
+        all_passed &= _test(
+            f"Tax rate count matches ({len(orig_clover_dict.get('tax_rates', []))} == {len(roundtrip_clover_dict.get('tax_rates', []))})",
+            len(orig_clover_dict.get("tax_rates", [])) == len(roundtrip_clover_dict.get("tax_rates", [])),
+        )
 
-        all_passed &= _test("Americano found in round-trip data", orig_ame is not None and round_ame is not None)
+        # Verify specific item integrity (item with multiple modifier groups & printers)
+        orig_ame = next((i for i in orig_clover_dict["items"] if i["name"] == clover_spot), None)
+        round_ame = next((i for i in roundtrip_clover_dict["items"] if i["name"] == clover_spot), None)
+
+        all_passed &= _test(f"{clover_spot} found in round-trip data", orig_ame is not None and round_ame is not None)
         if orig_ame and round_ame:
             all_passed &= _test(
-                f"Americano price preserved (${orig_ame['base_price']} == ${round_ame['base_price']})",
+                f"{clover_spot} price preserved (${orig_ame['base_price']} == ${round_ame['base_price']})",
                 orig_ame["base_price"] == round_ame["base_price"],
             )
             all_passed &= _test(
-                f"Americano modifier groups preserved ({round_ame['modifier_groups']})",
+                f"{clover_spot} modifier groups preserved ({round_ame['modifier_groups']})",
                 orig_ame["modifier_groups"] == round_ame["modifier_groups"],
             )
             all_passed &= _test(
-                f"Americano printer routing preserved ({round_ame['printers']})",
+                f"{clover_spot} printer routing preserved ({round_ame['printers']})",
                 orig_ame["printers"] == round_ame["printers"],
             )
+
+        # Every item keeps its name, category, price, printers, hidden flag and groups
+        orig_by_name = {i["name"]: i for i in orig_clover_dict["items"]}
+        round_by_name = {i["name"]: i for i in roundtrip_clover_dict["items"]}
+        mismatched = [
+            n for n, o in orig_by_name.items()
+            if n not in round_by_name
+            or any(o.get(k) != round_by_name[n].get(k) for k in ("category", "base_price", "printers", "hidden", "modifier_groups"))
+        ]
+        all_passed &= _test(
+            f"Every Clover item round-trips name, category, price, printers, hidden and groups (mismatched: {mismatched})",
+            not mismatched,
+        )
+        tc = CLOVER_EXPECTED["text_code"]
+        rt_code = round_by_name.get(tc["item"], {}).get("extra_fields", {}).get(tc["field"])
+        all_passed &= _test(f"Clover {tc['field']} keeps leading zeros after export (got {rt_code!r})", rt_code == tc["value"])
+        bi = CLOVER_EXPECTED["blank_id_item"]["name"]
+        all_passed &= _test(
+            f"Blank-ID item '{bi}' round-trips with a blank ID",
+            round_by_name.get(bi, {}).get("id") == "",
+        )
+        rt_cat = next((c for c in roundtrip_clover_dict["categories"] if c["name"] == CLOVER_EXPECTED["blank_id_category"]), {})
+        all_passed &= _test(f"Blank-ID category round-trips with a blank ID (got {rt_cat.get('id')!r})", rt_cat.get("id") == "")
+        rt_bgrp = next((g for g in roundtrip_clover_dict["modifier_groups"] if g["name"] == CLOVER_EXPECTED["blank_id_group"]), {})
+        all_passed &= _test(f"Blank-ID modifier group round-trips with a blank ID (got {rt_bgrp.get('id')!r})", rt_bgrp.get("id") == "")
+        real_ids_kept = all(
+            round_by_name[n]["id"] == o["id"] for n, o in orig_by_name.items() if o["id"] and n in round_by_name
+        )
+        all_passed &= _test("Existing Clover IDs are written back unchanged", real_ids_kept)
+        nm = CLOVER_EXPECTED["none_modifier"]
+        rt_grp =next((g for g in roundtrip_clover_dict["modifier_groups"] if g["name"] == nm["group"]), {})
+        all_passed &= _test(
+            f"Modifier 'None' survives export ({[m['name'] for m in rt_grp.get('modifiers', [])]})",
+            [m["name"] for m in rt_grp.get("modifiers", [])] == nm["modifiers"],
+        )
 
         # Verify Clover Modifier Groups min_select / max_select export
         import pandas as pd
@@ -254,11 +299,11 @@ def run() -> bool:
             len(orig_kwick_dict["modifier_groups"]) == len(roundtrip_kwick_dict["modifier_groups"]),
         )
 
-        # Verify specific item integrity (5줄 세트 (5 Rolls Set) with Korean Hangul)
-        orig_k5 = next((i for i in orig_kwick_dict["items"] if "5줄" in i["name"]), None)
-        round_k5 = next((i for i in roundtrip_kwick_dict["items"] if "5줄" in i["name"]), None)
+        # Verify specific item integrity (Korean set item)
+        orig_k5 = next((i for i in orig_kwick_dict["items"] if kwick_spot in i["name"]), None)
+        round_k5 = next((i for i in roundtrip_kwick_dict["items"] if kwick_spot in i["name"]), None)
 
-        all_passed &= _test("5-Rolls Gimbap found in round-trip data", orig_k5 is not None and round_k5 is not None)
+        all_passed &= _test(f"{kwick_spot} found in round-trip data", orig_k5 is not None and round_k5 is not None)
         if orig_k5 and round_k5:
             all_passed &= _test(
                 f"Korean Hangul name preserved ({round_k5['name']})",
@@ -276,6 +321,18 @@ def run() -> bool:
                 f"Modifier groups preserved ({round_k5['modifier_groups']})",
                 orig_k5["modifier_groups"] == round_k5["modifier_groups"],
             )
+
+        k_orig_by_name = {i["name"]: i for i in orig_kwick_dict["items"]}
+        k_round_by_name = {i["name"]: i for i in roundtrip_kwick_dict["items"]}
+        k_mismatched = [
+            n for n, o in k_orig_by_name.items()
+            if n not in k_round_by_name
+            or any(o.get(k) != k_round_by_name[n].get(k) for k in ("category", "base_price", "alt_name", "sku", "taxable", "discountable", "modifier_groups"))
+        ]
+        all_passed &= _test(
+            f"Every KwickPOS item round-trips name, category, price, alt name, tax/discount flags and groups (mismatched: {k_mismatched})",
+            not k_mismatched,
+        )
 
         # ------------------------------------------------------------------
         # Test Section 3: Generic Dispatcher (export_tree_to_excel)

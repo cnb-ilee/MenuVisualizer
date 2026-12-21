@@ -42,11 +42,8 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 from menu_visualizer.core.version import __version__
-from menu_visualizer.app.app import app
-from menu_visualizer.core.cleanup import register_exit_cleanup
-
-# Register cleanup handler: automatically purge imports/exports older than 1 month upon exit
-register_exit_cleanup()
+from menu_visualizer.app.app import app, IMPORTS_DIR, EXPORTS_DIR
+from menu_visualizer.core.cleanup import start_cleanup, keep_days_from_env
 
 
 def run_desktop():
@@ -68,7 +65,7 @@ def run_desktop():
             url=app,
             width=1360,
             height=860,
-            min_size=(960, 600),
+            min_size=(600, 480),
             text_select=True,
         )
         icon_path = os.path.join(BASE_DIR, "menu_visualizer", "app", "static", "img", "app_icon.ico")
@@ -138,7 +135,25 @@ def main():
         dest="load_samples",
         help="Preload test/sample POS systems (Clover, KwickPOS) for development and testing",
     )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Watch the JSON file named in live/current_menu.txt and reload it whenever it changes",
+    )
+    parser.add_argument(
+        "--keep-days",
+        type=float,
+        default=None,
+        metavar="DAYS",
+        help="Delete files in imports/ and exports/ older than this many days, at start and exit "
+             "(default: MENU_VISUALIZER_KEEP_DAYS or 7)",
+    )
     args = parser.parse_args()
+
+    # Clear old uploaded/exported files now and again when the app closes.
+    start_cleanup([IMPORTS_DIR, EXPORTS_DIR], args.keep_days if args.keep_days is not None else keep_days_from_env())
+
+    app.config["LIVE_MODE"] = bool(args.live)
 
     if args.load_samples:
         os.environ["LOAD_SAMPLES"] = "1"

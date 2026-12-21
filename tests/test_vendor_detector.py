@@ -13,17 +13,28 @@ Verifies:
 """
 
 import os
+import sys
 import unittest
 import pandas as pd
 from menu_visualizer.parsers.vendor_detector import detect_vendor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import CLOVER_TEST_MENU, KWICK_TEST_MENU
 
 
 class TestVendorDetector(unittest.TestCase):
     """Test suite for POS vendor detection."""
 
-    CLOVER_PATH = os.path.join("reference", "Clover_POS_Export.xlsx")
-    KWICK_PATH = os.path.join("reference", "Kwick_POS_Export.xlsx")
+    CLOVER_PATH = CLOVER_TEST_MENU
+    KWICK_PATH = KWICK_TEST_MENU
+    CLOVER_TEMPLATE = os.path.join("reference", "Clover_POS_Export.xlsx")
+    KWICK_TEMPLATE = os.path.join("reference", "Kwick_POS_Export.xlsx")
     TEST_DIR = os.path.join("tests", "fixtures")
+
+    def test_empty_templates_detected(self):
+        """Verify the empty templates in reference/ are still recognized by their headers."""
+        self.assertEqual(detect_vendor(self.CLOVER_TEMPLATE)["vendor"], "clover")
+        self.assertEqual(detect_vendor(self.KWICK_TEMPLATE)["vendor"], "kwickpos")
 
     @classmethod
     def setUpClass(cls):

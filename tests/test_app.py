@@ -18,6 +18,9 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
 from menu_visualizer.app.app import app
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import CLOVER_TEST_MENU, KWICK_TEST_MENU, CLOVER_EXPECTED, KWICK_EXPECTED
+
 PASS = "  [PASS]"
 FAIL = "  [FAIL]"
 
@@ -105,9 +108,9 @@ def run():
     results.append(check("GET /api/tree/clover returns 200 OK", res_clover.status_code == 200))
     clover_tree = json.loads(res_clover.data.decode("utf-8"))
     results.append(check("Clover tree has id == 'root'", clover_tree.get("id") == "root"))
-    results.append(check("Clover tree has children (categories)", len(clover_tree.get("children", [])) >= 16))
+    results.append(check(f"Clover tree has {CLOVER_EXPECTED['categories']} categories", len(clover_tree.get("children", [])) == CLOVER_EXPECTED["categories"]))
     total_clover_items = sum(len(cat["children"]) for cat in clover_tree.get("children", []))
-    results.append(check(f"Clover tree contains all 126 items (got {total_clover_items})", total_clover_items == 126))
+    results.append(check(f"Clover tree contains all {CLOVER_EXPECTED['items']} items (got {total_clover_items})", total_clover_items == CLOVER_EXPECTED["items"]))
 
     # ── 4. Tree API: KwickPOS ─────────────────────────────────────────
     print("\n-- Tree API: KwickPOS (GET /api/tree/kwickpos) --")
@@ -115,9 +118,9 @@ def run():
     results.append(check("GET /api/tree/kwickpos returns 200 OK", res_kwick.status_code == 200))
     kwick_tree = json.loads(res_kwick.data.decode("utf-8"))
     results.append(check("KwickPOS tree has id == 'root'", kwick_tree.get("id") == "root"))
-    results.append(check("KwickPOS tree has children (categories)", len(kwick_tree.get("children", [])) >= 11))
+    results.append(check(f"KwickPOS tree has {KWICK_EXPECTED['categories']} categories", len(kwick_tree.get("children", [])) == KWICK_EXPECTED["categories"]))
     total_kwick_items = sum(len(cat["children"]) for cat in kwick_tree.get("children", []))
-    results.append(check(f"KwickPOS tree contains all 54 items (got {total_kwick_items})", total_kwick_items == 54))
+    results.append(check(f"KwickPOS tree contains all {KWICK_EXPECTED['items']} items (got {total_kwick_items})", total_kwick_items == KWICK_EXPECTED["items"]))
     results.append(check("KwickPOS tree contains audit_summary", "audit_summary" in kwick_tree.get("details", {})))
     priced_item = next(
         item for cat in kwick_tree.get("children", [])
@@ -156,8 +159,8 @@ def run():
     )
     results.append(check("POST /api/upload with .txt file returns 400", res_txt_upload.status_code == 400))
 
-    # Real Clover export upload
-    clover_ref = os.path.join("reference", "Clover_POS_Export.xlsx")
+    # Clover test menu upload
+    clover_ref = CLOVER_TEST_MENU
     if os.path.exists(clover_ref):
         with open(clover_ref, "rb") as f:
             clover_bytes = f.read()
@@ -172,8 +175,8 @@ def run():
         results.append(check("Upload returns display_name 'Clover POS'", clover_upload_data.get("vendor_name") == "Clover POS"))
         results.append(check("Upload returns valid tree with root ID", clover_upload_data.get("tree", {}).get("id") == "root"))
 
-    # Real KwickPOS export upload
-    kwick_ref = os.path.join("reference", "Kwick_POS_Export.xlsx")
+    # KwickPOS test menu upload
+    kwick_ref = KWICK_TEST_MENU
     if os.path.exists(kwick_ref):
         with open(kwick_ref, "rb") as f:
             kwick_bytes = f.read()
@@ -320,7 +323,7 @@ def run():
     jk_rows = list(_csv.reader(io.StringIO(res_exp_jk.data.decode("utf-8"))))
     results.append(check("JK Restaurant CSV header is Category, Item Name, Item Price", len(jk_rows) > 1 and jk_rows[0] == ["Category", "Item Name", "Item Price"], str(jk_rows[:2])))
     results.append(check("JK Restaurant CSV populates Category, Item Name, Item Price", len(jk_rows) > 1 and bool(jk_rows[1][0]) and bool(jk_rows[1][1]) and bool(jk_rows[1][2]), str(jk_rows[1])))
-    results.append(check("JK Restaurant CSV contains 126 Clover items (no modifiers)", len(jk_rows) == 127, f"got {len(jk_rows) - 1} items"))
+    results.append(check(f"JK Restaurant CSV contains {CLOVER_EXPECTED['items']} Clover items (no modifiers)", len(jk_rows) == CLOVER_EXPECTED["items"] + 1, f"got {len(jk_rows) - 1} items"))
 
     # ── 8. Static Assets & Client-Side JavaScript Integrity ───────────
     print("\n-- Client Static Assets & JavaScript Syntax Verification --")

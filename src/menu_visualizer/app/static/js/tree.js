@@ -144,6 +144,106 @@
     bindEvents();
     setupDragAndDrop();
     await loadPosSystems();
+    startLiveWatch();
+  }
+
+  // ------------------------------------------------------------------
+  // Live JSON mode: reload the watched menu file whenever it changes
+  // ------------------------------------------------------------------
+
+  const live = { path: null, mtime: null, failedMtime: null, busy: false };
+
+  function startLiveWatch() {
+    pollLive();
+    setInterval(pollLive, 1500);
+  }
+
+  async function pollLive() {
+    if (live.busy) return;
+    live.busy = true;
+    try {
+      const response = await fetch("/api/live/status", { cache: "no-store" });
+      const status = await response.json();
+      if (!status.active || !status.exists) return;
+      const changed = status.path !== live.path || status.mtime !== live.mtime;
+      if (!changed || status.mtime === live.failedMtime) return;
+      await loadLiveMenu(status);
+    } catch (err) {
+      // Backend not reachable yet; try again on the next tick.
+    } finally {
+      live.busy = false;
+    }
+  }
+
+  function namePathTo(root, target, trail = []) {
+    if (root === target) return trail;
+    for (const child of root.children || []) {
+      const found = namePathTo(child, target, [...trail, `${child.type}|${child.name}`]);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function nodeAtNamePath(root, path) {
+    let node = root;
+    for (const key of path) {
+      node = (node.children || []).find((c) => `${c.type}|${c.name}` === key);
+      if (!node) return null;
+    }
+    return node;
+  }
+
+  async function loadLiveMenu(status) {
+    const isSameFile = status.path === live.path;
+    const response = await fetch("/api/live/load", { method: "POST" });
+    const result = await response.json();
+    if (!response.ok) {
+      live.failedMtime = status.mtime;
+      showToast(result.error || "Could not load the live menu file.", "error");
+      return;
+    }
+    live.failedMtime = null;
+
+    const keepPath = isSameFile && state.selectedNode && state.treeData
+      ? namePathTo(state.treeData, state.selectedNode)
+      : null;
+
+    const sysObj = {
+      id: result.system_id,
+      name: `${result.vendor_name} (${result.filename}) [live]`,
+      vendor: "json",
+      display_name: result.vendor_name,
+      original_filename: result.filename,
+      is_uploaded: true,
+    };
+    state.systems = [sysObj, ...state.systems.filter((s) => s.id !== result.system_id)];
+    let option = Array.from(elements.posSelect.options).find((o) => o.value === result.system_id);
+    if (!option) {
+      option = document.createElement("option");
+      option.value = result.system_id;
+      elements.posSelect.insertBefore(option, elements.posSelect.firstChild);
+    }
+    option.textContent = `🔴 ${sysObj.name}`;
+    elements.posSelect.value = result.system_id;
+
+    state.currentSystem = result.system_id;
+    state.treeData = result.tree;
+    updateVendorBanner(sysObj, { vendor: "json", filename: `${result.filename} (live — reloads on save)` });
+    updateStatsBar(result.tree);
+    renderTree(result.tree);
+
+    const match = keepPath ? nodeAtNamePath(result.tree, keepPath) : null;
+    if (match) {
+      state.selectedNode = match;
+      refocusSelectedNode(false);
+    } else {
+      state.selectedNode = null;
+      clearInspector();
+    }
+
+    live.path = status.path;
+    live.mtime = status.mtime;
+    showToast(isSameFile ? `Reloaded ${result.filename}` : `Live menu: ${result.filename}`, "success");
   }
 
   function bindEvents() {

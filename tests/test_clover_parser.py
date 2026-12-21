@@ -30,7 +30,11 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
 from menu_visualizer.parsers.clover_parser import CloverParser
 
-EXCEL_FILE = os.path.join("reference", "Clover_POS_Export.xlsx")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_menus import CLOVER_TEST_MENU, CLOVER_EXPECTED
+
+EXCEL_FILE = CLOVER_TEST_MENU
+EXP = CLOVER_EXPECTED
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -55,7 +59,7 @@ def run():
 
     if not os.path.exists(EXCEL_FILE):
         print(f"\n  [ERROR] File not found: {EXCEL_FILE}")
-        print("  Place the Clover export in the project root and re-run.")
+        print("  Rebuild it with: python tests\\fixtures\\build_test_menus.py")
         sys.exit(1)
 
     parser = CloverParser()
@@ -79,9 +83,12 @@ def run():
     n_mgs   = len(result["modifier_groups"])
     n_items = len(result["items"])
 
-    results.append(check(f"Categories >= 1  (got {n_cats})",        n_cats >= 1))
-    results.append(check(f"Modifier groups >= 1  (got {n_mgs})",    n_mgs >= 1))
-    results.append(check(f"Items >= 1  (got {n_items})",            n_items >= 1))
+    n_tax   = len(result.get("tax_rates", []))
+
+    results.append(check(f"Categories == {EXP['categories']}  (got {n_cats})",           n_cats == EXP["categories"]))
+    results.append(check(f"Modifier groups == {EXP['modifier_groups']}  (got {n_mgs})",  n_mgs == EXP["modifier_groups"]))
+    results.append(check(f"Items == {EXP['items']}  (got {n_items})",                    n_items == EXP["items"]))
+    results.append(check(f"Tax rates == {EXP['tax_rates']}  (got {n_tax})",              n_tax == EXP["tax_rates"]))
 
     # ── Item data quality ────────────────────────────────────────────────────
 
@@ -163,22 +170,89 @@ def run():
 
     # ── Sample spot-check ────────────────────────────────────────────────────
 
-    print("\n-- Spot Check: Americano --")
-    americano = next((i for i in result["items"] if i["name"] == "Americano"), None)
-    results.append(check("Americano item found",            americano is not None))
-    if americano:
+    spot = EXP["spot_item"]
+    print(f"\n-- Spot Check: {spot['name']} --")
+    item = next((i for i in result["items"] if i["name"] == spot["name"]), None)
+    results.append(check(f"{spot['name']} item found", item is not None))
+    if item:
         results.append(check(
-            f"Americano price == 4.5  (got {americano['base_price']})",
-            americano["base_price"] == 4.5
+            f"price == {spot['price']}  (got {item['base_price']})",
+            item["base_price"] == spot["price"]
         ))
         results.append(check(
-            f"Americano printers == ['KDS']  (got {americano['printers']})",
-            americano["printers"] == ["KDS"]
+            f"printers == {spot['printers']}  (got {item['printers']})",
+            item["printers"] == spot["printers"]
         ))
         results.append(check(
-            f"Americano has >= 3 modifier groups  (got {len(americano['modifier_groups'])})",
-            len(americano["modifier_groups"]) >= 3
+            f"alt_name == {spot['alt_name']!r}  (got {item['alt_name']!r})",
+            item["alt_name"] == spot["alt_name"]
         ))
+        results.append(check(
+            f"modifier groups collected from continuation rows in order  (got {item['modifier_groups']})",
+            item["modifier_groups"] == spot["modifier_groups"]
+        ))
+
+    # ── Edge cases from the test menu ────────────────────────────────────────
+
+    print("\n-- Edge Cases --")
+    by_name = {i["name"]: i for i in result["items"]}
+    multi = EXP["multi_printer_item"]
+    results.append(check(
+        f"Comma-separated printer labels split  ({multi['name']}: {by_name.get(multi['name'], {}).get('printers')})",
+        by_name.get(multi["name"], {}).get("printers") == multi["printers"]
+    ))
+    hidden = by_name.get(EXP["hidden_item"], {})
+    results.append(check(
+        f"Hidden?=Yes marks item hidden and not shown on POS  ({EXP['hidden_item']})",
+        hidden.get("hidden") is True and hidden.get("show_on_pos") is False
+    ))
+    others_visible = all(not i["hidden"] for i in result["items"] if i["name"] != EXP["hidden_item"])
+    results.append(check("All other items are visible", others_visible))
+    variable = by_name.get(EXP["variable_price_item"], {})
+    results.append(check(
+        f"Blank price with Price Type 'Variable' parses as 0.0 and keeps the type  ({EXP['variable_price_item']})",
+        variable.get("base_price") == 0.0 and variable.get("extra_fields", {}).get("Price Type") == "Variable"
+    ))
+    default_tax = [t for t in result.get("tax_rates", []) if t.get("default")]
+    results.append(check(f"Exactly one default tax rate  (got {len(default_tax)})", len(default_tax) == 1))
+
+    # ── Regression checks for fixed parser bugs ──────────────────────────────
+
+    print("\n-- Regression: Text Kept As Written --")
+    nm = EXP["none_modifier"]
+    grp = next((g for g in result["modifier_groups"] if g["name"] == nm["group"]), {})
+    got_mods = [m["name"] for m in grp.get("modifiers", [])]
+    results.append(check(f"Modifier named 'None' is kept  ({nm['group']}: {got_mods})", got_mods == nm["modifiers"]))
+    tc = EXP["text_code"]
+    got_code = by_name.get(tc["item"], {}).get("extra_fields", {}).get(tc["field"])
+    results.append(check(f"{tc['field']} keeps leading zeros  (got {got_code!r})", got_code == tc["value"]))
+
+    print("\n-- Regression: New Entries With Blank Clover IDs --")
+    bi = EXP["blank_id_item"]
+    new_item = by_name.get(bi["name"])
+    results.append(check(f"Blank-ID item '{bi['name']}' is its own item", new_item is not None))
+    if new_item:
+        results.append(check(f"  its ID stays blank  (got {new_item['id']!r})", new_item["id"] == ""))
+        results.append(check(f"  its category is {bi['category']!r}  (got {new_item['category']!r})", new_item["category"] == bi["category"]))
+        results.append(check(
+            f"  its continuation row attaches to it  (got {new_item['modifier_groups']})",
+            new_item["modifier_groups"] == bi["modifier_groups"]
+        ))
+    prev_item = by_name.get("Tax-Free Trinket", {})
+    results.append(check(
+        f"  the item above it is unchanged  (Tax-Free Trinket groups: {prev_item.get('modifier_groups')})",
+        prev_item.get("modifier_groups") == []
+    ))
+    new_cat = next((c for c in result["categories"] if c["name"] == EXP["blank_id_category"]), None)
+    results.append(check(
+        f"Blank-ID category keeps a blank ID  (got {new_cat['id'] if new_cat else None!r})",
+        new_cat is not None and new_cat["id"] == ""
+    ))
+    new_grp = next((g for g in result["modifier_groups"] if g["name"] == EXP["blank_id_group"]), None)
+    results.append(check(
+        f"Blank-ID modifier group keeps a blank ID  (got {new_grp['id'] if new_grp else None!r})",
+        new_grp is not None and new_grp["id"] == ""
+    ))
 
     # ── Summary ──────────────────────────────────────────────────────────────
 

@@ -1,0 +1,138 @@
+{
+  "clover": {
+    "categories": 5,
+    "items": 17,
+    "modifier_groups": 7,
+    "tax_rates": 2,
+    "items_with_no_printer": 7,
+    "price_anomalies": 1,
+    "possible_missing_modifiers": 1,
+    "modifier_exceeds_base_price": 2,
+    "spot_item": {
+      "name": "Blip Tea",
+      "price": 4.5,
+      "printers": [
+        "BAR"
+      ],
+      "alt_name": "블립 차",
+      "modifier_groups": [
+        "Fizz Level",
+        "Sweetness Dial",
+        "Glop Toppings"
+      ]
+    },
+    "hidden_item": "Quibble Chips",
+    "variable_price_item": "Mystery Scoop",
+    "multi_printer_item": {
+      "name": "Mumble Juice",
+      "printers": [
+        "BAR",
+        "KITCHEN"
+      ]
+    },
+    "sort_orders": {
+      "Fizzwater Drinks": [
+        "Glorp Soda",
+        "Blip Tea",
+        "Mumble Juice",
+        "Snorf Shake"
+      ],
+      "Wobble Bowls": [
+        "Plonk Bowl",
+        "Zest Bowl",
+        "Grumble Bowl Deluxe",
+        "Wobble Combo"
+      ],
+      "냠냠 Snacks": [
+        "바삭 Crunch Stick",
+        "Quibble Chips",
+        "Doodle Dip"
+      ],
+      "Odd Ones": [
+        "Mystery Scoop",
+        "Bulk Glim Beans",
+        "Paper Cup",
+        "Zed's Fish & Chips",
+        "Tax-Free Trinket"
+      ],
+      "Fresh Shelf": [
+        "Blank-ID Gizmo"
+      ]
+    },
+    "none_modifier": {
+      "group": "Sweetness Dial",
+      "modifiers": [
+        "None",
+        "Half",
+        "Full"
+      ]
+    },
+    "text_code": {
+      "item": "Glorp Soda",
+      "field": "Product Code",
+      "value": "000000000001"
+    },
+    "blank_id_item": {
+      "name": "Blank-ID Gizmo",
+      "category": "Fresh Shelf",
+      "modifier_groups": [
+        "Single Pick",
+        "Blank-ID Extras"
+      ]
+    },
+    "blank_id_category": "Fresh Shelf",
+    "blank_id_group": "Blank-ID Extras"
+  },
+  "kwickpos": {
+    "categories": 5,
+    "items": 15,
+    "modifier_groups": 6,
+    "price_anomalies": 1,
+    "possible_missing_modifiers": 1,
+    "spot_item": {
+      "name_contains": "3줄 세트",
+      "alt_name": "3줄 세트",
+      "modifier_groups": [
+        "Roll Picks"
+      ]
+    },
+    "item_modifier_groups": {
+      "Flim Rice Bowl (플림 덮밥)": [
+        "Heat Level",
+        "Topping Pile"
+      ],
+      "Mega Gloop Bowl": [
+        "Heat Level"
+      ],
+      "Zibble Noodle Soup (지블 국수)": [
+        "Topping Pile"
+      ],
+      "Cold Zibble Noodles": [
+        "Heat Level",
+        "Broth Pick",
+        "Noodle & Extras"
+      ]
+    },
+    "decoded_names": {
+      "category": "Sides & Bits",
+      "item": "Mac & Glop",
+      "modifier_group": "Noodle & Extras",
+      "trimmed_item": "Wiggle Dumplings"
+    },
+    "variable_price_item": "Mystery Side",
+    "none_modifier": {
+      "group": "Ice Level",
+      "modifiers": [
+        "No Ice",
+        "Light Ice",
+        "Full Ice",
+        "None"
+      ]
+    },
+    "text_code": {
+      "item": "Fizzy Zap",
+      "field": "sku",
+      "value": "0042"
+    }
+  }
+}

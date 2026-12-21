@@ -240,9 +240,9 @@ class KwickPOSParser(BasePOSParser):
         mods_sheet = resolved_sheets.get("modifiers") or "Global Modifiers"
 
         try:
-            cats_df = pd.read_excel(file_path, sheet_name=cats_sheet)
-            items_df = pd.read_excel(file_path, sheet_name=items_sheet)
-            mods_df = pd.read_excel(file_path, sheet_name=mods_sheet)
+            cats_df = self.read_sheet(file_path, cats_sheet)
+            items_df = self.read_sheet(file_path, items_sheet)
+            mods_df = self.read_sheet(file_path, mods_sheet)
         except Exception as exc:
             raise ValueError(f"KwickPOS: failed to read sheets ({cats_sheet}, {items_sheet}, {mods_sheet}) — {exc}") from exc
 

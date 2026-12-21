@@ -212,9 +212,9 @@ class CloverParser(BasePOSParser):
         cats_sheet = resolved_sheets.get("categories") or "Categories"
 
         try:
-            items_df = pd.read_excel(file_path, sheet_name=items_sheet)
-            mods_df = pd.read_excel(file_path, sheet_name=mods_sheet)
-            cats_df = pd.read_excel(file_path, sheet_name=cats_sheet)
+            items_df = self.read_sheet(file_path, items_sheet)
+            mods_df = self.read_sheet(file_path, mods_sheet)
+            cats_df = self.read_sheet(file_path, cats_sheet)
         except Exception as exc:
             raise ValueError(f"Clover: failed to read sheets ({items_sheet}, {mods_sheet}, {cats_sheet}) — {exc}") from exc
 
@@ -249,7 +249,7 @@ class CloverParser(BasePOSParser):
         tax_sheet = next((s for s in available_sheets if "tax" in s.lower()), None)
         if tax_sheet:
             try:
-                tax_df = pd.read_excel(file_path, sheet_name=tax_sheet)
+                tax_df = self.read_sheet(file_path, tax_sheet)
                 tax_rates = self._parse_tax_rates(tax_df)
             except Exception:
                 pass
@@ -300,30 +300,40 @@ class CloverParser(BasePOSParser):
         name_col = col_map.get("category_name") or "Category Name"
         item_col = col_map.get("item_sort_order") or "Item Sort Order"
 
-        df[id_col] = df[id_col].ffill()
-        df[name_col] = df[name_col].ffill()
+        # A row with a Category Name starts a new category; rows below it with a
+        # blank name continue it. The ID is read from that first row only, so a new
+        # category with a blank ID (as Clover's template asks for new entries) does
+        # not inherit the previous category's ID.
+        starts = df[name_col].map(lambda v: bool(self.safe_str(v))) if name_col in df.columns else pd.Series(False, index=df.index)
+        block = starts.cumsum()
 
         categories: list[dict[str, Any]] = []
+        by_key: dict[tuple[str, str], dict[str, Any]] = {}
 
-        for (cat_id, cat_name), group in df.groupby([id_col, name_col], sort=False):
-            cat_id_str = self.safe_str(cat_id)
-            cat_name_str = self.safe_str(cat_name)
-            if not cat_name_str:
-                continue
+        for block_no, group in df.groupby(block, sort=False):
+            if block_no == 0:
+                continue  # rows before the first category name
+            first = group.iloc[0]
+            cat_id_str = self.safe_str(first.get(id_col))
+            cat_name_str = self.safe_str(first.get(name_col))
 
-            item_order: list[str] = []
+            key = (cat_id_str, cat_name_str)
+            cat = by_key.get(key)
+            if cat is None:
+                cat = {
+                    "id": cat_id_str,
+                    "name": cat_name_str,
+                    "alt_name": None,
+                    "item_sort_order": [],
+                }
+                by_key[key] = cat
+                categories.append(cat)
+
             if item_col in group.columns:
                 for val in group[item_col]:
                     item_name = self.safe_str(val)
-                    if item_name and item_name not in item_order:
-                        item_order.append(item_name)
-
-            categories.append({
-                "id": cat_id_str,
-                "name": cat_name_str,
-                "alt_name": None,
-                "item_sort_order": item_order,
-            })
+                    if item_name and item_name not in cat["item_sort_order"]:
+                        cat["item_sort_order"].append(item_name)
 
         return categories
 
@@ -344,7 +354,9 @@ class CloverParser(BasePOSParser):
         req_col = col_map.get("required_qty") or "Required Quantity"
         max_col = col_map.get("max_qty") or "Max Quantity"
 
-        df[gid_col] = df[gid_col].ffill()
+        # Only the name is carried down to continuation rows. The group ID is taken
+        # from the group's first row, so a new group with a blank ID does not
+        # inherit the ID of the group above it.
         df[gname_col] = df[gname_col].ffill()
         if popup_col in df.columns:
             df[popup_col] = df[popup_col].ffill()
@@ -402,8 +414,9 @@ class CloverParser(BasePOSParser):
           Row 3: (ID, Name, Price are NaN), Modifier Group 3
 
         Resolution:
-          1. Forward-fill ID, Name, Categories, and scalar fields.
-          2. Group by Clover ID.
+          1. Rows with no ID and no Name continue the item above; a row with a Name
+             but a blank ID is a new item (not yet created in Clover).
+          2. Group rows by item.
           3. Collect all unique non-empty Modifier Groups for that item.
           4. Split comma-separated Printer Labels into list.
           5. Collect all unmapped extra columns into `extra_fields`.
@@ -420,20 +433,31 @@ class CloverParser(BasePOSParser):
         printers_col = col_map.get("printers")
         mg_col = col_map.get("modifier_groups")
 
-        # Forward-fill item ID so continuation rows (modifiers) stay attached to parent item
-        df[id_col] = df[id_col].ffill()
+        # Build a row-grouping key:
+        #   - a row with a Clover ID belongs to that ID;
+        #   - a row with a Name but no Clover ID is a NEW item (Clover's template says
+        #     to leave Clover ID blank for new items), so it gets its own key;
+        #   - a row with neither is a continuation row of the item above it.
+        def _has(v: Any) -> bool:
+            return bool(self.safe_str(v))
+
+        has_id = df[id_col].map(_has)
+        has_name = df[name_col].map(_has) if name_col in df.columns else pd.Series(False, index=df.index)
+        item_key = df[id_col].map(self.safe_str).where(has_id)
+        new_rows = ~has_id & has_name
+        item_key[new_rows] = [f"__new_item_row_{i}" for i in df.index[new_rows]]
+        item_key = item_key.ffill()
 
         items: list[dict[str, Any]] = []
-        seen_ids: set[str] = set()
+        seen_keys: set[str] = set()
 
-        # Group rows by item ID
-        for clover_id, group in df.groupby(id_col, sort=False):
-            clover_id_str = self.safe_str(clover_id)
-            if not clover_id_str or clover_id_str in seen_ids:
+        for key, group in df.groupby(item_key, sort=False):
+            if key in seen_keys:
                 continue
-            seen_ids.add(clover_id_str)
+            seen_keys.add(key)
 
             first = group.iloc[0]
+            clover_id_str = self.safe_str(first.get(id_col))
 
             # Collect modifier group names across all continuation rows
             mod_group_names: list[str] = []

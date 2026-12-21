@@ -51,6 +51,21 @@ from menu_visualizer.core.schema import (
 from menu_visualizer.core.audit_engine import run_audit
 
 
+def _source_id(value: Any) -> str:
+    """
+    The ID exactly as the POS file gave it ('' when the row had none).
+
+    Stored as details['source_id'] so exporters can tell a real POS ID from the
+    internal node ID built here (e.g. 'item_blank_id_gizmo_16') and leave the ID
+    cell blank for new entries, as Clover's import template requires.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, float) and value != value:  # NaN
+        return ""
+    return str(value).strip()
+
+
 def _slugify(text: str) -> str:
     """
     Generate a clean, URL-safe, DOM-safe string identifier from arbitrary text.
@@ -194,6 +209,7 @@ def convert_to_tree(
             ),
             children=[],
         )
+        mg_node["details"]["source_id"] = _source_id(group_data.get("id"))
 
         # Build Level 4: Modifier Nodes (leaf choices)
         for idx, mod in enumerate(group_data.get("modifiers", [])):
@@ -215,6 +231,7 @@ def convert_to_tree(
                 ),
                 children=[],  # Modifiers are leaf nodes; no children
             )
+            m_node["details"]["source_id"] = _source_id(raw_mod_id)
             mg_node["children"].append(m_node)
 
         return mg_node
@@ -231,7 +248,7 @@ def convert_to_tree(
         if not c_name:
             continue
         c_id = cat.get("id") or _slugify(c_name)
-        cat_details: dict[str, Any] = {}
+        cat_details: dict[str, Any] = {"source_id": _source_id(cat.get("id"))}
         if cat.get("menu_name"):
             cat_details["menu_name"] = cat["menu_name"]
         if cat.get("item_sort_order"):
@@ -300,6 +317,7 @@ def convert_to_tree(
         )
         if isinstance(item.get("extra_fields"), dict) and item["extra_fields"].get("Price Type"):
             item_details["price_type"] = str(item["extra_fields"]["Price Type"]).strip()
+        item_details["source_id"] = _source_id(item.get("id"))
 
         # Build Level 2: Item Node
         item_node = build_node(

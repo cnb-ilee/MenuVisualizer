@@ -47,8 +47,15 @@ exports/
 # Raw POS Excel import files (contains business data — do not commit)
 imports/
 
-# Temporary / manual test output workbooks
-test_*.xlsx
+# Spreadsheets usually hold merchant data: never commit them, except the
+# templates and made-up test menus listed here and in .release-allow.
+*.xlsx
+*.xls
+*.csv
+!reference/Clover_POS_Export.xlsx
+!reference/Kwick_POS_Export.xlsx
+!tests/fixtures/Clover_Test_Menu.xlsx
+!tests/fixtures/Kwick_Test_Menu.xlsx
 
 # =============================================================================
 # OS & Editor
@@ -86,5 +93,5 @@ htmlcov/
 .coverage
 coverage.xml
 
-# Real POS menu exports used by tests and the .exe build: kept on this PC only, never committed
-reference/*.xlsx
+# Office lock files (created while a file is open in Excel/Word)
+~$*

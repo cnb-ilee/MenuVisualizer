@@ -33,6 +33,8 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
+import pandas as pd
+
 from menu_visualizer.parsers.column_detector import ColumnDetector
 
 
@@ -228,6 +230,28 @@ class BasePOSParser(ABC):
             - warnings: list of diagnostic messages
         """
         return self.detector.resolve(available_columns, column_specs)
+
+    # ------------------------------------------------------------------
+    # Sheet Reading
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def read_sheet(file_path: str, sheet_name: str) -> pd.DataFrame:
+        """
+        Read one worksheet with every cell kept as Excel stored it.
+
+        - Text stays text, so codes like '000123' keep their leading zeros
+          (pandas would otherwise turn a text column of digits into floats).
+        - Only truly empty cells become NaN. Words such as 'None', 'NA' or 'null'
+          are real menu text (e.g. a modifier named 'None'), not missing values.
+        """
+        return pd.read_excel(
+            file_path,
+            sheet_name=sheet_name,
+            dtype=object,
+            keep_default_na=False,
+            na_values=[""],
+        )
 
     # ------------------------------------------------------------------
     # Safe Data Conversion Utilities
